@@ -5,6 +5,7 @@
 
 #include "m400_control_service.h"
 #include "m400_control_alert.h"
+#include "m400_master_clock.h"
 #include "m400_pi4_bridge.h"
 #include "m400_waypoint_kmz.h"
 
@@ -17,6 +18,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -65,7 +67,7 @@
 #define M400_TEST_LATITUDE_DEG              22.602549522388877
 #define M400_TEST_LONGITUDE_DEG             113.99172104792952
 #define M400_TEST_HEIGHT_M                  20.0f
-#define M400_WIDGET_COUNT                   20U
+#define M400_WIDGET_COUNT                   21U
 
 // Pilot 2 displays config widgets by widget_index, not by JSON array order.
 enum {
@@ -89,6 +91,7 @@ enum {
     M400_WIDGET_CSV_SELECT = 17,
     M400_WIDGET_CSV_DATE = 18,
     M400_WIDGET_CSV_TIME = 19,
+    M400_WIDGET_RID_CAPTURE = 20,
 };
 
 static const char *const s_widgetEventNames[M400_WIDGET_COUNT] = {
@@ -100,6 +103,7 @@ static const char *const s_widgetEventNames[M400_WIDGET_COUNT] = {
     [M400_WIDGET_WAYPOINT_FIXED_2] = "waypoint_fixed_2mps",
     [M400_WIDGET_WAYPOINT_FIXED_10] = "waypoint_fixed_10mps",
     [M400_WIDGET_CSV_SELECT] = "csv_select",
+    [M400_WIDGET_RID_CAPTURE] = "rid_capture",
 };
 
 typedef enum {
@@ -159,6 +163,7 @@ static pthread_mutex_t s_queueMutex = PTHREAD_MUTEX_INITIALIZER;
 static T_M400Telemetry s_telemetry;
 static FILE *s_csvFile = NULL;
 static bool s_recording = false;
+static bool s_ridCapture = false;
 static bool s_serviceStarted = false;
 static bool s_flightControllerInitialized = false;
 static bool s_abortMotion = false;
@@ -261,27 +266,16 @@ static void M400OnPi4Message(const char *message)
     USER_LOG_INFO("Pi4 TCP message received (%zu bytes)", strlen(message));
 }
 
+/* Register the controls exposed by both Pilot widget configurations. */
 static const T_DjiWidgetHandlerListItem s_widgetHandlers[] = {
     {M400_WIDGET_START_RECORD, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_STOP_RECORD, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_RECORD_SWITCH, DJI_WIDGET_TYPE_SWITCH, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_RTK, DJI_WIDGET_TYPE_LIST, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_LONGITUDE, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_LATITUDE, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_COMMAND_STATE, DJI_WIDGET_TYPE_LIST, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_EMERGENCY_HOVER, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_FORWARD, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_LEFT, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_UP, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_SPEED, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_SAFE_HEIGHT, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_YAW, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_EXECUTE, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_FIXED_2, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
-    {M400_WIDGET_WAYPOINT_FIXED_10, DJI_WIDGET_TYPE_BUTTON, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_CSV_SELECT, DJI_WIDGET_TYPE_LIST, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_CSV_DATE, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
     {M400_WIDGET_CSV_TIME, DJI_WIDGET_TYPE_INT_INPUT_BOX, M400WidgetSetValue, M400WidgetGetValue, NULL},
+    {M400_WIDGET_RID_CAPTURE, DJI_WIDGET_TYPE_SWITCH, M400WidgetSetValue, M400WidgetGetValue, NULL},
 };
 
 static uint64_t M400GetMonotonicMs(void)
@@ -540,7 +534,7 @@ static void M400WriteCsvRow(FILE *file, const T_M400Telemetry *t)
 
     fprintf(file,
             "%.6f,%.6f,%.9f,%.9f,%.9f,%.9f,%.4f,%.4f,%.4f,%.10f,%.10f,%.3f,%u,"
-            "%.10f,%.10f,%.3f,%u,%u,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%06u\n",
+            "%.10f,%.10f,%.3f,%u,%u,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%06u",
             hostTimeSeconds,
             uavTimeSeconds,
             t->quaternionValid ? t->quaternion.q0 : NAN,
@@ -568,6 +562,14 @@ static void M400WriteCsvRow(FILE *file, const T_M400Telemetry *t)
             t->flightStatusValid ? t->flightStatus : 0,
             t->gpsDateValid ? t->gpsDate : 0,
             t->gpsTimeValid ? t->gpsTime : 0);
+    int64_t hostTimeNs = (int64_t) hostTime.tv_sec * 1000000000LL + hostTime.tv_nsec;
+    T_M400MasterClockSample clockSample;
+    if (M400MasterClock_Get(hostTimeNs, &clockSample)) {
+        fprintf(file, ",%" PRId64 ",%" PRId64 ",%" PRId64 "\n",
+                hostTimeNs + clockSample.offsetNs, clockSample.offsetNs, clockSample.rttNs);
+    } else {
+        fputs(",,,\n", file);
+    }
 }
 
 static void *M400TelemetryTask(void *arg)
@@ -607,6 +609,10 @@ static void *M400TelemetryTask(void *arg)
 static void *M400StatusTask(void *arg)
 {
     (void) arg;
+    static const char *const txLabels[] = {
+        "SDR stopped", "SDR starting", "SDR TX active", "SDR error; toggle RID"
+    };
+    static const char *const wifiLabels[] = {"Wi-Fi unknown", "Wi-Fi up", "Wi-Fi down"};
     T_DjiOsalHandler *osal = DjiPlatform_GetOsalHandler();
     while (true) {
         char message[DJI_WIDGET_FLOATING_WINDOW_MSG_MAX_LEN];
@@ -618,32 +624,34 @@ static void *M400StatusTask(void *arg)
         snprintf(pi4Message, sizeof(pi4Message), "%s", s_pi4Message);
         pthread_mutex_unlock(&s_stateMutex);
 
-        /* Keep the full CMD line; shorten only an unusually long Pi4 message. */
-        const size_t maxPi4Bytes = sizeof(message) - 1 - strlen("PI4:\r\nCMD:") - strlen(result);
-        const char *suffix = "";
-        if (strlen(pi4Message) > maxPi4Bytes) {
-            size_t keep = maxPi4Bytes - strlen("...");
-            while (keep > 0 && ((unsigned char) pi4Message[keep] & 0xC0) == 0x80) {
-                --keep;
-            }
-            pi4Message[keep] = '\0';
-            suffix = "...";
+        T_M400Pi4Status pi4 = M400Pi4Bridge_GetStatus();
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        int64_t nowNs = (int64_t) now.tv_sec * 1000000000LL + now.tv_nsec;
+        const char *masterSync = M400MasterClock_Get(nowNs, NULL) ? "OK" : "unavailable";
+        char pi4Status[80];
+        if (pi4.online) {
+            snprintf(pi4Status, sizeof(pi4Status), "%s | %s | M3 sync %s",
+                     txLabels[pi4.tx], wifiLabels[pi4.wifi], masterSync);
+        } else {
+            snprintf(pi4Status, sizeof(pi4Status), "%s | M3 sync %s",
+                     pi4.seen ? "link down" : "waiting for status", masterSync);
         }
-        size_t messageLength = 0;
-        memcpy(message + messageLength, "PI4:", 4);
-        messageLength += 4;
-        const size_t pi4Length = strlen(pi4Message);
-        memcpy(message + messageLength, pi4Message, pi4Length);
-        messageLength += pi4Length;
-        const size_t suffixLength = strlen(suffix);
-        memcpy(message + messageLength, suffix, suffixLength);
-        messageLength += suffixLength;
-        memcpy(message + messageLength, "\r\nCMD:", 6);
-        messageLength += 6;
-        const size_t resultLength = strlen(result);
-        memcpy(message + messageLength, result, resultLength);
-        messageLength += resultLength;
-        message[messageLength] = '\0';
+        int messageLength = snprintf(message, sizeof(message), "PI4: %s\r\nCMD:%s", pi4Status, result);
+        /* Put manual Pi4 messages below the status and command lines. */
+        if (pi4Message[0] != '\0' && messageLength > 0 &&
+            (size_t) messageLength + sizeof("\r\nMSG:...") < sizeof(message)) {
+            char *tail = message + messageLength;
+            size_t available = sizeof(message) - (size_t) messageLength;
+            size_t maxText = available - sizeof("\r\nMSG:");
+            if (strlen(pi4Message) <= maxText) {
+                snprintf(tail, available, "\r\nMSG:%s", pi4Message);
+            } else {
+                size_t keep = maxText - 3;
+                while (keep > 0 && ((unsigned char) pi4Message[keep] & 0xC0) == 0x80) --keep;
+                snprintf(tail, available, "\r\nMSG:%.*s...", (int) keep, pi4Message);
+            }
+        }
         T_DjiReturnCode rc = DjiWidgetFloatingWindow_ShowMessage(message);
         if (rc != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) {
             USER_LOG_WARN("Update widget status failed: 0x%08llX", (unsigned long long) rc);
@@ -1879,7 +1887,7 @@ static void *M400ControlTask(void *arg)
     return NULL;
 }
 
-T_DjiReturnCode M400Control_StartRecording(void)
+static T_DjiReturnCode M400StartRecording(bool enableSdr)
 {
     if (mkdir("data", 0755) != 0 && errno != EEXIST) {
         M400SetResult("Create data directory failed: %d", errno);
@@ -1892,8 +1900,12 @@ T_DjiReturnCode M400Control_StartRecording(void)
 
     pthread_mutex_lock(&s_stateMutex);
     if (s_recording) {
+        if (enableSdr && !s_ridCapture) {
+            s_ridCapture = true;
+            M400Pi4Bridge_SetRecording(true);
+        }
         pthread_mutex_unlock(&s_stateMutex);
-        M400SetResult("Recording already running");
+        M400SetResult(enableSdr ? "RID recording requested" : "Recording already running");
         return DJI_ERROR_SYSTEM_MODULE_CODE_DUPLICATE;
     }
 
@@ -1924,21 +1936,31 @@ T_DjiReturnCode M400Control_StartRecording(void)
             "velocity_x_mps,velocity_y_mps,velocity_z_mps,fused_longitude_rad,fused_latitude_rad,"
             "fused_altitude_m,fused_visible_satellites,rtk_longitude_deg,rtk_latitude_deg,rtk_hfsl_m,"
             "rtk_position_info,rtk_connected,vo_x_m,vo_y_m,vo_z_m,vo_x_health,vo_y_health,vo_z_health,"
-            "flight_status,gps_date_yyyymmdd,gps_time_hhmmss\n");
+            "flight_status,gps_date_yyyymmdd,gps_time_hhmmss,"
+            "master_unix_time_ns,master_minus_m3_ns,master_rtt_ns\n");
     fflush(s_csvFile);
     s_recording = true;
+    if (enableSdr) {
+        s_ridCapture = true;
+        M400Pi4Bridge_SetRecording(true);
+    }
     pthread_mutex_unlock(&s_stateMutex);
     M400RefreshCsvFileList();
-    M400SetResult("Recording started");
+    M400SetResult(enableSdr ? "RID recording requested" : "Recording started");
     USER_LOG_INFO("Recording started: %s", filePath);
     return DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS;
 }
 
-T_DjiReturnCode M400Control_StopRecording(void)
+T_DjiReturnCode M400Control_StartRecording(void)
+{
+    return M400StartRecording(false);
+}
+
+static T_DjiReturnCode M400StopRecording(bool ridOnly)
 {
     char stoppedFile[M400_FILENAME_LENGTH];
     pthread_mutex_lock(&s_stateMutex);
-    if (!s_recording) {
+    if (!s_recording || (ridOnly && !s_ridCapture)) {
         pthread_mutex_unlock(&s_stateMutex);
         M400SetResult("Recording already stopped");
         return DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS;
@@ -1948,11 +1970,18 @@ T_DjiReturnCode M400Control_StopRecording(void)
     fclose(s_csvFile);
     s_csvFile = NULL;
     s_recording = false;
+    s_ridCapture = false;
+    M400Pi4Bridge_SetRecording(false);
     pthread_mutex_unlock(&s_stateMutex);
     M400RefreshCsvFileList();
     M400SetResult("Recording stopped");
     USER_LOG_INFO("Recording stopped: %s", stoppedFile);
     return DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS;
+}
+
+T_DjiReturnCode M400Control_StopRecording(void)
+{
+    return M400StopRecording(false);
 }
 
 static T_DjiReturnCode M400WidgetSetValue(E_DjiWidgetType widgetType, uint32_t index, int32_t value, void *userData)
@@ -1988,7 +2017,8 @@ static T_DjiReturnCode M400WidgetSetValue(E_DjiWidgetType widgetType, uint32_t i
         s_buttonFeedbackUntilMs[index] = M400GetMonotonicMs() +
                                          (index == M400_WIDGET_EMERGENCY_HOVER ? 2500ULL : 1000ULL);
         pthread_mutex_unlock(&s_stateMutex);
-    } else if (widgetType == DJI_WIDGET_TYPE_SWITCH && index == M400_WIDGET_RECORD_SWITCH) {
+    } else if (widgetType == DJI_WIDGET_TYPE_SWITCH &&
+               (index == M400_WIDGET_RECORD_SWITCH || index == M400_WIDGET_RID_CAPTURE)) {
         M400Pi4Bridge_PublishEvent("SWITCH", index, s_widgetEventNames[index],
                                    value == DJI_WIDGET_SWITCH_STATE_ON ? "ON" : "OFF");
     } else if (widgetType == DJI_WIDGET_TYPE_LIST && index == M400_WIDGET_CSV_SELECT) {
@@ -2025,6 +2055,9 @@ static T_DjiReturnCode M400WidgetSetValue(E_DjiWidgetType widgetType, uint32_t i
         case M400_WIDGET_RECORD_SWITCH:
             return value == DJI_WIDGET_SWITCH_STATE_ON ?
                    M400Control_StartRecording() : M400Control_StopRecording();
+        case M400_WIDGET_RID_CAPTURE:
+            return value == DJI_WIDGET_SWITCH_STATE_ON ?
+                   M400StartRecording(true) : M400StopRecording(true);
         default: return DJI_ERROR_SYSTEM_MODULE_CODE_INVALID_PARAMETER;
     }
 }
@@ -2035,6 +2068,12 @@ static T_DjiReturnCode M400WidgetGetValue(E_DjiWidgetType widgetType, uint32_t i
     (void) userData;
     if (index >= sizeof(s_widgetValues) / sizeof(s_widgetValues[0]) || value == NULL) {
         return DJI_ERROR_SYSTEM_MODULE_CODE_INVALID_PARAMETER;
+    }
+    if (index == M400_WIDGET_RID_CAPTURE) {
+        pthread_mutex_lock(&s_stateMutex);
+        *value = s_ridCapture ? DJI_WIDGET_SWITCH_STATE_ON : DJI_WIDGET_SWITCH_STATE_OFF;
+        pthread_mutex_unlock(&s_stateMutex);
+        return DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS;
     }
     if (widgetType == DJI_WIDGET_TYPE_BUTTON &&
         (index == M400_WIDGET_START_RECORD || index == M400_WIDGET_STOP_RECORD ||
@@ -2158,6 +2197,9 @@ T_DjiReturnCode M400Control_StartService(void)
         return DJI_ERROR_SYSTEM_MODULE_CODE_UNKNOWN;
     }
 
+    if (M400MasterClock_Start() != 0) {
+        USER_LOG_WARN("Start Master clock worker failed; corrected timestamps will be blank.");
+    }
     s_serviceStarted = true;
     USER_LOG_INFO("M400 control service started. Pi4 TCP configured on port %d, %s; recording OFF.",
                   M400_PI4_LISTEN_PORT, M400_PI4_LISTEN_INTERFACE);

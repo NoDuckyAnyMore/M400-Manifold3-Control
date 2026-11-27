@@ -11,7 +11,8 @@ function result = generate_m400_scan_kmz(cfg)
 % WPML: https://developer.dji.com/doc/cloud-api-tutorial/cn/api-reference/dji-wpml/
 
 % =========================== 用户配置 ===========================
-defaults.updateRegion = false;       % true: 在地图上重新点区域，回车结束并保存；false: 不再点
+defaults.updateRegion = false;       % true: 打开地图编辑区域；false: 直接使用已有坐标
+defaults.regionVertexCount = [];     % [] 使用已有顶点数，无区域时默认 4
 defaults.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 时读取上次点击保存的区域
 defaults.mapCenterLatLon = [22.60255, 113.99172]; % 仅供点选地图初始视野，不是航点
 defaults.mapSpanDeg = [0.01, 0.01];  % 地图视野 [纬度跨度 经度跨度]
@@ -36,6 +37,9 @@ defaults.outputName = 'm400_multilayer_scan'; % 不覆盖同名文件，改名�
 defaults.outputDir = fullfile(fileparts(mfilename('fullpath')), 'waypoint_output');
 defaults.showPreview = true;        % 显示二维地图叠加和三维航线
 defaults.savePreviewImages = true;  % 将两张预览图保存为 PNG；showPreview=false 时不生成
+defaults.showOsmBuildings = false;  % main_scan 启用 OSM 建筑预览
+defaults.osmPaddingM = 50;
+defaults.osmEndpoint = 'https://overpass.openstreetmap.fr/api/interpreter';
 % ================================================================
 
 if nargin < 1 || isempty(cfg)
@@ -48,21 +52,22 @@ else
 end
 
 cacheFile = fullfile(fileparts(mfilename('fullpath')), 'm400_scan_region.mat');
-if cfg.updateRegion
-    regionLatLon = pickRegion(cfg);
-elseif ~isempty(cfg.regionLatLon)
-    regionLatLon = cfg.regionLatLon;
-elseif isfile(cacheFile)
+regionLatLon = cfg.regionLatLon;
+if isempty(regionLatLon) && isfile(cacheFile)
     saved = load(cacheFile, 'regionLatLon');
     regionLatLon = saved.regionLatLon;
-else
+end
+if cfg.updateRegion
+    regionLatLon = edit_m400_scan_region(cfg,regionLatLon,@validateRegion);
+    if isempty(regionLatLon)
+        result = [];
+        return;
+    end
+elseif isempty(regionLatLon)
     error('尚无区域：将 updateRegion 设为 true 点选，或填写 regionLatLon。');
 end
 
 validateConfig(cfg, regionLatLon);
-if cfg.updateRegion
-    save(cacheFile, 'regionLatLon');
-end
 [polygonENU, geo] = llToENU(regionLatLon);
 if cfg.edgeInsetM > 0
     insetShape = polybuffer(polyshape(polygonENU(:,1), polygonENU(:,2)), -cfg.edgeInsetM);
@@ -142,6 +147,9 @@ zipPath = fullfile(stageRoot, [cfg.outputName '.zip']);
 zip(zipPath, {'wpmz/template.kml','wpmz/waylines.wpml'}, stageRoot);
 movefile(zipPath, kmzPath);
 clear stageCleanup;
+if cfg.updateRegion
+    save(cacheFile, 'regionLatLon');
+end
 
 result = struct('kmzPath',kmzPath,'waypointCount',size(pathLatLon,1), ...
     'layerCount',numel(cfg.heightsM),'regionLatLon',regionLatLon, ...
@@ -153,29 +161,8 @@ fprintf('已生成 %s：%d 个航点，%d 个高度层。先在 Pilot 2 导入�
     kmzPath, result.waypointCount, result.layerCount);
 end
 
-function region = pickRegion(cfg)
-fig = figure('Name','点选区域：按顺时针点顶点，回车结束','NumberTitle','off');
-gx = geoaxes(fig);
-geobasemap(gx, cfg.mapBasemap);
-geolimits(gx, cfg.mapCenterLatLon(1)+[-1 1]*cfg.mapSpanDeg(1)/2, ...
-    cfg.mapCenterLatLon(2)+[-1 1]*cfg.mapSpanDeg(2)/2);
-title(gx, '顺时针点选至少 3 个区域顶点，回车结束');
-% MATLAB 的 ginput 在 geoaxes 上依次返回纬度、经度。
-[lat,lon] = ginput;
-region = [lat(:),lon(:)];
-if size(region,1) < 3
-    error('少于 3 个点；旧区域缓存未更改。');
-end
-hold(gx,'on');
-geoplot(gx,[lat(:);lat(1)],[lon(:);lon(1)],'r-','LineWidth',2);
-end
-
 function validateConfig(c, ll)
-if ~isnumeric(ll) || size(ll,2) ~= 2 || size(ll,1) < 3 || ...
-        any(~isfinite(ll(:))) || any(abs(ll(:,1)) > 90) || any(abs(ll(:,2)) > 180)
-    error('regionLatLon 必须为至少 3 行的 [纬度 经度] 有效数值矩阵。');
-end
-if size(ll,1)>3 && norm(ll(1,:)-ll(end,:)) < 1e-10, ll(end,:) = []; end
+validateRegion(ll);
 if ~isnumeric(c.heightsM) || isempty(c.heightsM) || ...
         any(~isfinite(c.heightsM(:))) || any(c.heightsM(:) <= 0)
     error('请填写正数数组 heightsM（相对起飞点高度，米）。');
@@ -200,6 +187,13 @@ end
 if ~isempty(c.payloadEnumValue)
     checkScalar(c.payloadEnumValue,'payloadEnumValue',1,65535);
     checkScalar(c.payloadPositionIndex,'payloadPositionIndex',0,7);
+end
+end
+
+function validateRegion(ll)
+if ~isnumeric(ll) || size(ll,2) ~= 2 || size(ll,1) < 3 || ...
+        any(~isfinite(ll(:))) || any(abs(ll(:,1)) > 90) || any(abs(ll(:,2)) > 180)
+    error('regionLatLon 必须为至少 3 行的 [纬度 经度] 有效数值矩阵。');
 end
 [xy,~] = llToENU(ll);
 pg = polyshape(xy(:,1),xy(:,2));
@@ -414,38 +408,44 @@ if any(rotationFlags)
 end
 title(gx,'二维预览：黄箭头=首层方向；紫色星标=停转点');
 fig3D=figure('Name','M400 多高度层扫描航线（三维）','NumberTitle','off');
-hold on;
+ax3D=axes(fig3D);
+hold(ax3D,'on');
+buildingNote='';
+if cfg.showOsmBuildings
+    buildingNote=plot_m400_osm_buildings(ax3D,regionLL,geo,cfg);
+end
 for k=1:max(layers)
     idx=find(layers==k);
-    plot3(routeEN(idx,1),routeEN(idx,2),heights(idx),'-o', ...
+    plot3(ax3D,routeEN(idx,1),routeEN(idx,2),heights(idx),'-o', ...
         'Color',palette(k,:),'MarkerSize',3, ...
         'DisplayName',sprintf('第 %d 层：%g m',k,heights(idx(1))));
     [arrowEN,arrowHeight]=directionArrows(routeEN,heights,idx(1:end-1));
-    plot3(arrowEN(:,1),arrowEN(:,2),arrowHeight,'-', ...
+    plot3(ax3D,arrowEN(:,1),arrowEN(:,2),arrowHeight,'-', ...
         'Color',[0.15 0.15 0.15],'LineWidth',1.5,'HandleVisibility','off');
     if k>1
         p=idx(1)-1;
-        plot3(routeEN([p idx(1)],1),routeEN([p idx(1)],2), ...
+        plot3(ax3D,routeEN([p idx(1)],1),routeEN([p idx(1)],2), ...
             heights([p idx(1)]),'k--','HandleVisibility','off');
         deltaH=heights(idx(1))-heights(p);
         if abs(deltaH)>0.1
-            quiver3(routeEN(p,1),routeEN(p,2),heights(p)+deltaH/2, ...
+            quiver3(ax3D,routeEN(p,1),routeEN(p,2),heights(p)+deltaH/2, ...
                 0,0,sign(deltaH)*min(5,abs(deltaH)/3),0, ...
                 'Color',[0.15 0.15 0.15],'LineWidth',1.5,'HandleVisibility','off');
         end
     end
 end
-plot3(routeEN(1,1),routeEN(1,2),heights(1),'go', ...
+plot3(ax3D,routeEN(1,1),routeEN(1,2),heights(1),'go', ...
     'MarkerFaceColor','g','DisplayName','起点');
-plot3(routeEN(end,1),routeEN(end,2),heights(end),'rs', ...
+plot3(ax3D,routeEN(end,1),routeEN(end,2),heights(end),'rs', ...
     'MarkerFaceColor','r','DisplayName','终点');
 if any(rotationFlags)
-    plot3(routeEN(rotationFlags,1),routeEN(rotationFlags,2),heights(rotationFlags),'mp', ...
+    plot3(ax3D,routeEN(rotationFlags,1),routeEN(rotationFlags,2),heights(rotationFlags),'mp', ...
         'MarkerFaceColor','m','MarkerSize',9,'DisplayName','停转 360°');
 end
-grid on; axis equal; xlabel('东 / m'); ylabel('北 / m');
-zlabel('相对起飞点高度 / m'); title('三维航点顺序：箭头=飞行方向');
-view(35,25); legend('Location','northeastoutside');
+grid(ax3D,'on'); axis(ax3D,'equal'); xlabel(ax3D,'东 / m'); ylabel(ax3D,'北 / m');
+zlabel(ax3D,'相对起飞点高度 / m'); title(ax3D,'三维航点顺序：箭头=飞行方向');
+if ~isempty(buildingNote), subtitle(ax3D,buildingNote); end
+view(ax3D,35,25); legend(ax3D,'Location','northeastoutside');
 end
 
 function [arrowEN,arrowHeight] = directionArrows(routeEN,heights,segments)

@@ -255,7 +255,7 @@ def terminal(stdscr, host: str, port: int, initial_sync: bool) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifold_ip", help="妙算 3 的 eth0 地址，例如 10.88.77.54")
+    parser.add_argument("manifold_ip", help="妙算 3 的 eth0 地址，例如 10.88.77.249")
     parser.add_argument("--port", type=int, default=14560)
     parser.add_argument("--sync-time", action="store_true", help="启动时允许校准 Pi4 系统时间（需要 sudo）")
     args = parser.parse_args()

@@ -20,6 +20,7 @@
 #define M400_PI4_LINE_MAX 512
 #define M400_PI4_MESSAGE_CAPACITY (M400_PI4_MESSAGE_MAX_BYTES + 1)
 #define M400_PI4_TIME_POLL_INTERVAL_SEC 10
+#define M400_PI4_STATUS_TIMEOUT_NS 6000000000ULL
 
 typedef struct {
     char interfaceName[IFNAMSIZ];
@@ -32,6 +33,11 @@ static T_M400Pi4Bridge s_bridge;
 static bool s_started = false;
 static pthread_mutex_t s_subscriberMutex = PTHREAD_MUTEX_INITIALIZER;
 static int s_subscriber = -1;
+static pthread_mutex_t s_sdrMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool s_recording;
+static uint64_t s_recordingSession;
+static uint64_t s_statusSeenNs;
+static T_M400Pi4Status s_status;
 
 static void M400Pi4CloseSubscriber(void)
 {
@@ -78,6 +84,52 @@ static void M400Pi4SendClientLine(int client, const char *line)
 static uint64_t M400Pi4TimestampNs(const struct timespec *timestamp)
 {
     return (uint64_t) timestamp->tv_sec * 1000000000ULL + (uint64_t) timestamp->tv_nsec;
+}
+
+void M400Pi4Bridge_SetRecording(bool recording)
+{
+    pthread_mutex_lock(&s_sdrMutex);
+    if (recording && !s_recording) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        s_recordingSession = M400Pi4TimestampNs(&now);
+    }
+    s_recording = recording;
+    pthread_mutex_unlock(&s_sdrMutex);
+}
+
+T_M400Pi4Status M400Pi4Bridge_GetStatus(void)
+{
+    struct timespec now;
+    pthread_mutex_lock(&s_sdrMutex);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    T_M400Pi4Status status = s_status;
+    status.online = status.seen && M400Pi4TimestampNs(&now) - s_statusSeenNs < M400_PI4_STATUS_TIMEOUT_NS;
+    pthread_mutex_unlock(&s_sdrMutex);
+    return status;
+}
+
+static void M400Pi4SendSdrState(int client, const char *status)
+{
+    pthread_mutex_lock(&s_sdrMutex);
+    if (status != NULL) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        s_statusSeenNs = M400Pi4TimestampNs(&now);
+        s_status.seen = true;
+        s_status.tx = (E_M400Pi4TxStatus) (status[0] - '0');
+        s_status.wifi = (E_M400Pi4WifiStatus) (status[2] - '0');
+    }
+    bool recording = s_recording;
+    uint64_t session = s_recordingSession;
+    pthread_mutex_unlock(&s_sdrMutex);
+
+    char line[64];
+    int length = snprintf(line, sizeof(line), "SDR_STATE\t%s\t%" PRIu64 "\n",
+                          recording ? "ON" : "OFF", session);
+    if (length > 0 && (size_t) length < sizeof(line)) {
+        (void) send(client, line, (size_t) length, MSG_NOSIGNAL | MSG_DONTWAIT);
+    }
 }
 
 static void M400Pi4HandleTimeRequest(int client, const char *line, size_t length,
@@ -256,6 +308,25 @@ static bool M400Pi4HandleClient(int client, const T_M400Pi4Bridge *bridge)
     if (!M400Pi4ReadLine(client, line, &length)) {
         static const char reply[] = "ERR line too long or incomplete\n";
         (void) send(client, reply, sizeof(reply) - 1, MSG_NOSIGNAL);
+        return false;
+    }
+    /* Older bridges sanitize this probe to an empty text message. */
+    if (length == 1 && line[0] == '\x1f') {
+        static const char reply[] = "CAP SDR_STATE\n";
+        (void) send(client, reply, sizeof(reply) - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+        return false;
+    }
+    const size_t sdrPrefixLen = sizeof("SDR_STATE") - 1;
+    if (length == sdrPrefixLen && memcmp(line, "SDR_STATE", sdrPrefixLen) == 0) {
+        M400Pi4SendSdrState(client, NULL);
+        return false;
+    }
+    /* Status is reported with the state poll as SDR_STATE\t<tx>\t<wifi>. */
+    if (length == sdrPrefixLen + 4 && memcmp(line, "SDR_STATE\t", sdrPrefixLen + 1) == 0 &&
+        line[sdrPrefixLen + 1] >= '0' && line[sdrPrefixLen + 1] <= '0' + M400_PI4_TX_ERROR &&
+        line[sdrPrefixLen + 2] == '\t' &&
+        line[sdrPrefixLen + 3] >= '0' && line[sdrPrefixLen + 3] <= '0' + M400_PI4_WIFI_DOWN) {
+        M400Pi4SendSdrState(client, line + sdrPrefixLen + 1);
         return false;
     }
     if (length == sizeof("SUBSCRIBE_BUTTONS") - 1 &&

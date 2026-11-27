@@ -4,14 +4,28 @@ The bridge displays text in Pilot and publishes widget events. It does not
 interpret incoming text as flight-control commands.
 """
 
+from enum import IntEnum
 import socket
 import threading
 import time
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Tuple
 
 
 DEFAULT_PORT = 14560
 MAX_MESSAGE_BYTES = 240
+
+
+class TxStatus(IntEnum):
+    STOPPED = 0
+    STARTING = 1
+    ACTIVE = 2
+    ERROR = 3
+
+
+class WifiStatus(IntEnum):
+    UNKNOWN = 0
+    UP = 1
+    DOWN = 2
 
 
 def _encode_text(message: str) -> bytes:
@@ -35,6 +49,30 @@ def send_text_once(host: str, message: str, port: int = DEFAULT_PORT,
     if reply != "OK":
         raise RuntimeError(f"妙算拒绝消息: {reply or '无应答'}")
     return reply
+
+
+def _request(host: str, port: int, timeout: float, request: bytes) -> bytes:
+    with socket.create_connection((host, port), timeout=timeout) as connection:
+        connection.sendall(request)
+        with connection.makefile("rb") as incoming:
+            return incoming.readline(96)
+
+
+def supports_sdr_state(host: str, port: int = DEFAULT_PORT, timeout: float = 0.75) -> bool:
+    """Probe without displaying a text message on older M3 applications."""
+    return _request(host, port, timeout, b"\x1f\n") == b"CAP SDR_STATE\n"
+
+
+def read_sdr_state(host: str, port: int = DEFAULT_PORT, timeout: float = 0.75, *,
+                   status: Optional[Tuple[TxStatus, WifiStatus]] = None) -> Tuple[str, int]:
+    """Read the current RID recording state over a short-lived connection."""
+    request = b"SDR_STATE\n" if status is None else b"SDR_STATE\t%d\t%d\n" % status
+    frame = _request(host, port, timeout, request)
+    fields = frame.rstrip(b"\r\n").split(b"\t")
+    if (not frame.endswith(b"\n") or len(fields) != 3 or fields[0] != b"SDR_STATE"
+            or fields[1] not in (b"OFF", b"ON") or not fields[2].isdigit()):
+        raise ConnectionError("M3 did not return an SDR state")
+    return fields[1].decode("ascii"), int(fields[2])
 
 
 class M400Pi4Client:

@@ -5,7 +5,7 @@
 
 ## 项目简介
 
-基于 DJI Payload SDK 3.16.0 的 Matrice 400＋妙算 3 实验项目：在 DJI Pilot 中记录飞行遥测、查看状态、测试位置与航向控制，并通过独立网线与树莓派 4B 交换文本及 Pilot 控件事件。本仓库是基于 [DJI Payload-SDK](https://github.com/dji-sdk/Payload-SDK) 的开发 fork，不是官方示例原仓库。
+基于 DJI Payload SDK 3.16.0 的 Matrice 400＋妙算 3 实验项目：在 DJI Pilot 中记录飞行遥测、查看状态、测试位置与航向控制，并通过独立网线与树莓派 4B 交换文本及 Pilot 控件事件。本仓库已脱离 GitHub fork 网络，现为独立仓库；代码源自 [DJI Payload-SDK](https://github.com/dji-sdk/Payload-SDK)，并非 DJI 官方示例原仓库。
 
 当前应用版本为 **1.4**（DPK `01.04.00.00`）；改代码时默认不自动升版本。开发命令、部署路径、网络初次配置和踩坑见 [AGENTS.md](AGENTS.md)。
 
@@ -14,10 +14,10 @@
 - **硬件**：M400＋妙算 3（Ubuntu 20.04／ARM64／GCC 9.4）＋树莓派 4B。
 - **应用**：`m400-control-test`，Payload SDK-妙算 3，PSDK 3.16.0。
 - **源码**：`D:\M400-Manifold3-Control`；飞控与遥测见 [m400_control_service.c](samples/sample_c/module_sample/m400_control/m400_control_service.c)，Pilot 界面见 [中文 Widget JSON](samples/sample_c/platform/linux/manifold3/app_json/widget/cn_big_screen/widget_config.json)。
-- **SSH**：Pi4 `ssh pi4@192.168.124.14`；妙算 E3 `ssh dji@192.168.42.140`；经 Pi4 跳板 `ssh -J pi4@192.168.124.14 dji@10.88.77.54`。
-- **机载网线**：Pi4 `eth0` 为 `10.88.77.1`，妙算 `eth0` 为 `10.88.77.54`；应用文本／控件通道为 TCP `14560`。
+- **SSH**：Pi4 `ssh pi4@192.168.125.21`；妙算 E3 `ssh dji@192.168.42.140`；经 Pi4 跳板 `ssh -J pi4@192.168.125.21 dji@10.88.77.249`。
+- **机载网线**：Pi4 `eth0` 为 `10.88.77.1`，妙算 `eth0` 为 `10.88.77.249`；应用文本／控件通道为 TCP `14560`。
 
-`192.168.124.14`、`10.88.77.54` 为此前 DHCP 地址，变更时需更新命令。妙算默认用户名和密码均为 `dji`；本机也已配置 SSH 密钥。Pi4 以 Wi-Fi 上网、以太网直连妙算扩展坞，使用 NetworkManager `shared` 模式为妙算提供地址、DNS 和网络出口；通信不依赖 M400 机载局域网。
+Pi4 的 Wi-Fi 地址 `192.168.125.21` 由 H3C_2 的 DHCP 分配，变更时需更新命令。妙算的 `10.88.77.249` 由 Pi4 按网口 MAC 做 DHCP 保留。妙算默认用户名和密码均为 `dji`；本机也已配置 SSH 密钥。Pi4 以 Wi-Fi 上网、以太网直连妙算扩展坞，使用 NetworkManager `shared` 模式为妙算提供地址、DNS 和网络出口；通信不依赖 M400 机载局域网。
 
 App ID、App Key 和高级 License 仅放在本机 `dji_sdk_app_info.h`、`app.json`，**不提交**。新克隆时从 [应用头文件模板](samples/sample_c++/platform/linux/manifold3/application/dji_sdk_app_info.example.h) 和 [DPK 模板](samples/sample_c/platform/linux/manifold3/app_json/app.example.json) 创建本地配置。本仓库保留上游 [LICENSE.txt](LICENSE.txt) 和 [EULA.txt](EULA.txt)。
 
@@ -26,7 +26,7 @@ App ID、App Key 和高级 License 仅放在本机 `dji_sdk_app_info.h`、`app.j
 电脑连接 M400 E3 调参网络时，直接打开 `http://192.168.42.140:6080/vnc.html`。经 Pi4 跳板时，在 Windows PowerShell 执行以下命令，保持终端开着，再用浏览器打开 `http://127.0.0.1:6081/vnc.html`；结束时按 `Ctrl+C`。
 
 ```powershell
-ssh -N -L 6081:127.0.0.1:6080 -J pi4@192.168.124.14 dji@10.88.77.54
+ssh -N -L 6081:127.0.0.1:6080 -J pi4@192.168.125.21 dji@10.88.77.249
 ```
 
 `-J` 让 SSH 经 Pi4 到妙算，`-L` 将电脑的 `6081` 转发到妙算的 VNC `6080`；Pi4 只转发，不运行桌面或 RViz2。VNC 走 Wi-Fi／以太网，**不走 DJI 遥控器图传**，飞远后 Wi-Fi 断开就无法观看。浏览器 VNC 对高帧率 3D 可能卡顿；妙算负责建图、电脑本地 RViz2 仅负责渲染会更合适。[DJI 妙算 VNC 说明](https://developer.dji.com/doc/payload-sdk-tutorial/cn/manifold-quick-start/manifold-development.html)
@@ -86,6 +86,25 @@ CSV 记录融合位置、RTK、速度和姿态等；已安装应用的数据位�
 
 ### M3 ↔ Pi4 通信
 
+#### Pilot 联动 RID 采集
+
+Pilot 的「RID 采集（轨迹录制 + SDR 发射）」打开轨迹 CSV，同时通知 Pi4 调用原有的 `/home/pi4/Desktop/RID_RM/start_libresdr_tx.sh`。地面接收程序启动后，Master `192.168.125.6:52000/UDP` 提供校时回包。Master 未启动时，Pi4 尝试校时后继续发射。关闭开关或按下原有的停止录制按钮会关闭 CSV 并请求停发。原有的开始录制按钮和飞行数据录制开关仍可单独开始轨迹录制。
+
+妙算直接向 Master 测时差。CSV 保留 `host_unix_time_s`，并新增 `master_unix_time_ns`、`master_minus_m3_ns` 和 `master_rtt_ns`。没有新鲜的时差时，这三列留空。Pi4 通过短连接读取录制状态，可与原有终端订阅同时运行。妙算链路超时后，Pi4 停止发射，本次录制开关需要重新打开才能再启动。
+
+更新妙算应用后，将 `tools/pi4_sdr_control.py`、`tools/m400_pi4_client.py` 和 `tools/m400-rid-sdr.service` 与发射脚本一起放到 Pi4 的 `/home/pi4/Desktop/RID_RM/`。在 Pi4 上一次性安装服务：
+
+```bash
+cd /home/pi4/Desktop/RID_RM
+sudo install -m 644 m400-rid-sdr.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now m400-rid-sdr.service
+```
+
+服务以 `pi4` 用户运行，仅获得校准系统时钟所需的 `CAP_SYS_TIME`。日常用 Pilot 启停即可。浮窗的 `PI4:` 行显示发射、Wi-Fi 和妙算对 Master 的同步状态，6 秒未收到 Pi4 状态会显示 `link down`。`M3 sync OK` 表示当前可把轨迹时间换算到 Master 的 RSS 时间轴。原发射程序报告发射启动后显示 `SDR TX active`，射频输出以地面接收或频谱实测为准。手动发送的 Pi4 文本显示在 `MSG:` 行。
+
+本地启动器备份为 [tools/start_libresdr_tx.sh](tools/start_libresdr_tx.sh)，部署位置是 Pi4 上与 `Tx_2chans_UAV_Mobi_80211.py` 同目录的 `/home/pi4/Desktop/RID_RM/`。
+
 妙算端已有独立模块 [m400_pi4_bridge.h](samples/sample_c/module_sample/m400_control/m400_pi4_bridge.h) / [实现](samples/sample_c/module_sample/m400_control/m400_pi4_bridge.c)：
 
 | API | 作用 |
@@ -104,7 +123,7 @@ CSV 记录融合位置、RTK、速度和姿态等；已安装应用的数据位�
 ```python
 from m400_pi4_client import send_text_once
 
-send_text_once("10.88.77.54", "Pi4 采集程序已启动")
+send_text_once("10.88.77.249", "Pi4 采集程序已启动")
 ```
 
 服务绑定妙算 `eth0:14560`，仅接受 Pi4 `10.88.77.1`；文本限一行、UTF-8 最多 240 字节。短连接直接发送 `<文本>\n`，返回 `OK` 或 `ERR`。订阅连接先发 `SUBSCRIBE_BUTTONS\n`，随后以 `TEXT\t<文本>\n` 发送，返回 `ACK\tOK` 或 `ACK\tERR ...`；Pilot 事件为 `BUTTON/SWITCH/LIST\twidget_index\t名称\t状态\n`。当前仅允许一个事件订阅者，事件表示控件操作，**不代表飞行动作完成**。Pi4 终端还支持约 10 秒一次的时差测量；实际校时默认关闭。

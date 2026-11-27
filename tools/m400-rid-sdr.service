@@ -1,0 +1,19 @@
+[Unit]
+Description=M400 Pilot RID SDR control
+After=network.target
+
+[Service]
+User=pi4
+WorkingDirectory=/home/pi4/Desktop/RID_RM
+ExecStart=/usr/bin/python3 -u /home/pi4/Desktop/RID_RM/pi4_sdr_control.py 10.88.77.249 /home/pi4/Desktop/RID_RM/start_libresdr_tx.sh
+Environment=PYTHONUNBUFFERED=1
+AmbientCapabilities=CAP_SYS_TIME
+CapabilityBoundingSet=CAP_SYS_TIME
+NoNewPrivileges=yes
+KillMode=mixed
+TimeoutStopSec=8
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

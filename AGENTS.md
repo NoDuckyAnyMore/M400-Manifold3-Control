@@ -23,6 +23,7 @@
 | 已安装应用 / 可执行文件 | `/open_app/m400-control-test` / `/open_app/m400-control-test/bin/dji_sdk_demo_on_manifold3_cxx` |
 | 已安装 CSV / 运行日志 | `/open_app/m400-control-test/data/logs/` / `/open_app/m400-control-test/logs/latest.log` |
 | Pi4 客户端目录 | `/home/pi4/Desktop/M400-Manifold3-Clients` |
+| Pi4 RID 启停控制和双通道发射 | `/home/pi4/Desktop/RID_RM` |
 
 DPK 可以放在 `/home/dji/m400-dpk-current/`，历史包也可能散在 `/home/dji/m400-dpk-v*/` 等目录；**目录名不是已安装版本的证据**。用 `dji_app_ctl list m400-control-test` 看安装版本、`dji_app_ctl status m400-control-test` 看运行状态。`dji` 账号可能不能直接读安装后的 `data` 目录；CSV 可从 Pilot 导出。更新 DPK 后历史 CSV 曾保留，但这不是永久保证。
 
@@ -32,8 +33,8 @@ DPK 可以放在 `/home/dji/m400-dpk-current/`，历史包也可能散在 `/home
 
 ```powershell
 Set-Location 'D:\M400-Manifold3-Control'
-$pi = 'pi4@192.168.124.14'
-$m3 = 'dji@10.88.77.54'
+$pi = 'pi4@192.168.125.21'
+$m3 = 'dji@10.88.77.249'
 scp -J $pi 'samples/sample_c/module_sample/m400_control/m400_control_service.c' "${m3}:/home/dji/m400-src-v07/samples/sample_c/module_sample/m400_control/"
 # 如果修改了通信模块，也分别上传 m400_pi4_bridge.c 和 m400_pi4_bridge.h 到同一目录。
 # 两点航线与遥控器告警功能还须上传 m400_waypoint_kmz.c/.h、m400_control_alert.c/.h 和 m400_control_service.h；新增 .c 后重新运行 cmake 配置以更新 GLOB 源文件列表。
@@ -42,7 +43,7 @@ scp -J $pi 'samples/sample_c/module_sample/m400_control/m400_control_service.c' 
 ssh -J $pi $m3
 ```
 
-IP 是此前 DHCP 记录值，变更时在 Pi4/M3 上分别核对 `ip -4 -br addr`。首次连接/不同 SSH 密钥环境下，可改用本机 SSH 配置或显式 `-i`；不要把私钥或应用凭据复制进仓库。进入 M3 SSH 后，在目标 Ubuntu 20.04 / ARM64 / GCC 9.4 上原生编译，**不要用 WSL 22.04 默认 ARM64 运行库构建后直接安装**：
+Pi4 的 Wi-Fi 地址来自 DHCP，变更时可用 `ip -4 -br addr` 核对。妙算 `eth0` 在 Pi4 上保留为 `10.88.77.249`。首次连接/不同 SSH 密钥环境下，可改用本机 SSH 配置或显式 `-i`；不要把私钥或应用凭据复制进仓库。进入 M3 SSH 后，在目标 Ubuntu 20.04 / ARM64 / GCC 9.4 上原生编译，**不要用 WSL 22.04 默认 ARM64 运行库构建后直接安装**：
 
 ```bash
 cd /home/dji/m400-src-v07
@@ -66,21 +67,22 @@ dji_app_ctl list m400-control-test
 M3 端 `M400Pi4Bridge_Start()` 在服务启动时绑定 `eth0:14560`，只接收源 IP `10.88.77.1`。Pi4 端 `pi4_console.py` **依赖** `m400_pi4_client.py`，更新时两个文件需放在同一目录：
 
 ```powershell
-scp tools/pi4_console.py tools/m400_pi4_client.py pi4@192.168.124.14:/home/pi4/Desktop/M400-Manifold3-Clients/
+scp tools/pi4_console.py pi4@192.168.125.21:/home/pi4/Desktop/M400-Manifold3-Clients/
+scp tools/m400_pi4_client.py pi4@192.168.125.21:/home/pi4/Desktop/RID_RM/
 ```
 
 Pi4 上运行交互终端：
 
 ```bash
 cd ~/Desktop/M400-Manifold3-Clients
-python3 pi4_console.py 10.88.77.54
+python3 pi4_console.py 10.88.77.249
 ```
 
-终端标题原位刷新两机时差、RTT、M3 UTC；消息区显示 Pilot 控件事件，底部输入行向 M3 发文本。自动校时默认关闭，仅测时差；确认 M3 时钟可靠后，可用 `sudo python3 pi4_console.py 10.88.77.54 --sync-time` 启用，运行中 `Ctrl+T` 切换。实际校时需要 root 或 `CAP_SYS_TIME`；该机制是 TCP 上的四时间戳估计，并非标准 NTP。独立程序只想发一条 Pilot 文本可调用 `send_text_once()`；需要持续收事件则用 `M400Pi4Client.connect()/lines()`，并自行处理断线重连。Pi4 关机不阻塞 M3 控制线程；浮窗最后一条 Pi4 文本可能滞留，不能当在线心跳。
+终端标题原位刷新两机时差、RTT、M3 UTC；消息区显示 Pilot 控件事件，底部输入行向 M3 发文本。自动校时默认关闭，仅测时差；确认 M3 时钟可靠后，可用 `sudo python3 pi4_console.py 10.88.77.249 --sync-time` 启用，运行中 `Ctrl+T` 切换。实际校时需要 root 或 `CAP_SYS_TIME`；该机制是 TCP 上的四时间戳估计，并非标准 NTP。独立程序只想发一条 Pilot 文本可调用 `send_text_once()`；需要持续收事件则用 `M400Pi4Client.connect()/lines()`，并自行处理断线重连。Pi4 关机不阻塞 M3 控制线程；浮窗最后一条 Pi4 文本可能滞留，不能当在线心跳。
 
 ## 联合开发网络初次配置
 
-电脑和 Pi4 在同一 Wi-Fi，Pi4 `wlan0` 曾为 `192.168.124.14`；Pi4 `eth0` 直连 M3 扩展坞 `eth0`，使用 `10.88.77.0/24`。M3 E3 调参地址另为 `192.168.42.140`。两机重启后地址曾保持，但 Pi4 Wi-Fi/M3 eth0 均可能随 DHCP 变化。
+电脑和 Pi4 在同一 Wi-Fi，Pi4 `wlan0` 优先连 H3C_2，当前为 `192.168.125.21`；Pi4 `eth0` 直连 M3 扩展坞 `eth0`，使用 `10.88.77.0/24`。M3 E3 调参地址另为 `192.168.42.140`。Pi4 的 Wi-Fi 地址可能随 H3C DHCP 变化。M3 `eth0` 的 `10.88.77.249` 已在 Pi4 的 `/etc/NetworkManager/dnsmasq-shared.d/m3-reservation.conf` 按网口 MAC 保留。
 
 Pi4 上只创建一次 NetworkManager 共享连接 `m3-share`；已存在时只需 `sudo nmcli connection up m3-share`：
 
@@ -101,7 +103,7 @@ ip -4 -br addr show eth0
 ping -c 3 10.88.77.1
 ```
 
-网线断开时，Pi4 Wi-Fi 与本地采集不受影响；M3 失去通过 Pi4 的网络出口，已有 SSH/TCP 流中断，但 E3/PSDK 不依赖此线。M3 以太网断开后是否还能经机身网络上网不保证。以上配置重启后曾自动恢复一次；不等于地址永远固定。
+网线断开时，Pi4 Wi-Fi 与本地采集不受影响；M3 失去通过 Pi4 的网络出口，已有 SSH/TCP 流中断，但 E3/PSDK 不依赖此线。M3 以太网断开后是否还能经机身网络上网不保证。更换妙算或网口设备后，需核对 MAC 和 DHCP 保留配置。
 
 ## MATLAB 航线生成
 

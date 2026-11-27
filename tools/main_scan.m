@@ -6,12 +6,13 @@ addpath(toolDir);
 
 % ======================== 常改参数 ========================
 cfg = struct;
-cfg.heightsM = [55 60 65];       % 示例：依次扫描的高度层，米；按任务修改
+cfg.heightsM = [60 65 70];       % 示例：依次扫描的高度层，米；按任务修改
 cfg.scanSpacingM = 10;           % 相邻扫描线间距，米
 cfg.directionDeg = 45;           % 扫描方向：0=南北，90=东西，顺时针自北
-cfg.flightSpeedMps = 5;         % 扫描飞行速度，m/s；与过渡速度分开
+cfg.flightSpeedMps = 10;         % 扫描飞行速度，m/s；与过渡速度分开
 
-cfg.updateRegion = false;       % 只有想重新在地图上点选区域时，才改为 true
+cfg.updateRegion = false;       % 打开地图编辑；false 则直接使用已有坐标
+cfg.regionVertexCount = [];    % 可设为 3 或更大的整数，也可在地图窗口修改；[] 沿用现有点数
 cfg.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 则使用上次保存的区域
 cfg.mapCenterLatLon = [22.60255 113.99172]; % 地图点选时的初始视野中心
 cfg.mapSpanDeg = [0.01 0.01];  % 地图初始视野跨度 [纬度 经度]
@@ -26,6 +27,10 @@ cfg.rcLostAction = 'goBack';    % 失控退出任务并返航
 
 cfg.showPreview = true;        % 弹出 2D 地图和 3D 航线窗口
 cfg.savePreviewImages = true;  % 同时保存两张 PNG
+cfg.showOsmBuildings = true;   % 联网获取扫描区附近的 OSM 建筑，叠加到三维航线
+cfg.osmPaddingM = 50;         % 查询范围向扫描区四周扩展的距离，米
+% 默认用 OpenStreetMap France。扫描区在亚洲时，可取消下一行注释切换接口。
+% cfg.osmEndpoint = 'https://ovp.dresel.systems/api-as/interpreter';
 % ==========================================================
 
 cfg.outputDir = fullfile(toolDir, 'waypoint_output');
@@ -44,6 +49,10 @@ if isempty(cfg.regionLatLon) && ~cfg.updateRegion && ~isfile(cacheFile)
 end
 
 result = generate_m400_scan_kmz(cfg);
+if isempty(result)
+    disp('已取消区域编辑。');
+    return;
+end
 fprintf('KMZ：%s\n', result.kmzPath);
 if cfg.showPreview && cfg.savePreviewImages
     fprintf('2D 地图：%s\n3D 航线：%s\n', ...
