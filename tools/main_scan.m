@@ -16,7 +16,7 @@ cfg.regionVertexCount = [];    % 可设为 3 或更大的整数，也可在地�
 cfg.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 则使用上次保存的区域
 cfg.mapCenterLatLon = [22.60255 113.99172]; % 地图点选时的初始视野中心
 cfg.mapSpanDeg = [0.01 0.01];  % 地图初始视野跨度 [纬度 经度]
-cfg.mapBasemap = 'satellite';   % 卫星地图需要联网
+cfg.mapBasemap = 'satellite';   % Esri 卫星影像；也可在窗口切到坐标网格
 cfg.edgeInsetM = 2;            % 扫描线离区域边界的内缩距离，米
 
 cfg.takeoffSecurityHeightM = 40;
@@ -27,7 +27,7 @@ cfg.rcLostAction = 'goBack';    % 失控退出任务并返航
 
 cfg.showPreview = true;        % 弹出 2D 地图和 3D 航线窗口
 cfg.savePreviewImages = true;  % 同时保存两张 PNG
-cfg.showOsmBuildings = true;   % 联网获取扫描区附近的 OSM 建筑，叠加到三维航线
+cfg.showOsmBuildings = false;  % 可选：叠加 OSM 建筑到三维航线
 cfg.osmPaddingM = 50;         % 查询范围向扫描区四周扩展的距离，米
 % 默认用 OpenStreetMap France。扫描区在亚洲时，可取消下一行注释切换接口。
 % cfg.osmEndpoint = 'https://ovp.dresel.systems/api-as/interpreter';

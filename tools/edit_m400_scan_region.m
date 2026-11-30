@@ -25,9 +25,8 @@ fig = figure('Name','M400 扫描区域编辑','NumberTitle','off','MenuBar','non
     'ToolBar','none','Units','pixels','Position',[100 100 900 650],'Visible','off');
 movegui(fig,'center');
 gx = geoaxes(fig,'Units','normalized','Position',[.09 .16 .85 .75], ...
-    'PickableParts','all','ButtonDownFcn',@startMapClick);
+    'Basemap','none','PickableParts','all','ButtonDownFcn',@startMapClick);
 gx.Interactions = [panInteraction zoomInteraction];
-geobasemap(gx,cfg.mapBasemap);
 center = cfg.mapCenterLatLon;
 span = cfg.mapSpanDeg;
 if ~isempty(points)
@@ -48,6 +47,9 @@ countEdit = uicontrol(fig,'Style','edit','String',num2str(targetCount), ...
     'Units','normalized','Position',[.15 .045 .09 .05],'FontSize',10,'Callback',@setCount);
 uicontrol(fig,'Style','pushbutton','String','清空重画','Units','normalized', ...
     'Position',[.27 .04 .14 .06],'FontSize',10,'Callback',@clearPoints);
+mapButton = uicontrol(fig,'Style','togglebutton','String','显示底图', ...
+    'Units','normalized','Position',[.43 .04 .16 .06],'FontSize',10,'Callback',@changeBasemap);
+if strcmpi(cfg.mapBasemap,'none'), mapButton.Enable = 'off'; end
 uicontrol(fig,'Style','pushbutton','String','取消','Units','normalized', ...
     'Position',[.63 .04 .11 .06],'FontSize',10,'Callback',@(~,~) delete(fig));
 apply = uicontrol(fig,'Style','pushbutton','String','确认并生成','Units','normalized', ...
@@ -56,8 +58,28 @@ fig.WindowButtonMotionFcn = @movePointer;
 fig.WindowButtonUpFcn = @finishPointer;
 refreshPoints();
 fig.Visible = 'on';
+drawnow;
+if ~isgraphics(fig), return; end
+if ~strcmpi(cfg.mapBasemap,'none')
+    mapButton.Value = 1;
+    changeBasemap(mapButton,[]);
+end
 uiwait(fig);
 if isgraphics(fig), delete(fig); end
+
+    function changeBasemap(button,~)
+        if button.Value
+            set_m400_scan_basemap(gx,cfg.mapBasemap);
+        else
+            geobasemap(gx,'none');
+        end
+        if strcmp(geobasemap(gx),'none')
+            button.Value = 0;
+            button.String = '显示底图';
+        else
+            button.String = '隐藏底图';
+        end
+    end
 
     function setCount(~,~)
         newCount = str2double(countEdit.String);

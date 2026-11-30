@@ -6,6 +6,7 @@ function result = generate_m400_scan_kmz(cfg)
 %   result = generate_m400_scan_kmz;
 %
 % 也可用 cfg 结构体覆盖默认值，便于自动化测试。
+% result.routeDistanceM 为航点间三维总距离，estimatedFlightTimeS 按扫描速度粗估。
 % 本程序只生成文件，不连接/控制飞机。首次必须填写 NaN/[] 参数。
 % 经纬度输入顺序为 [纬度, 经度]；WPML 写出顺序为 经度,纬度。
 % WPML: https://developer.dji.com/doc/cloud-api-tutorial/cn/api-reference/dji-wpml/
@@ -16,7 +17,7 @@ defaults.regionVertexCount = [];     % [] 使用已有顶点数，无区域时�
 defaults.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 时读取上次点击保存的区域
 defaults.mapCenterLatLon = [22.60255, 113.99172]; % 仅供点选地图初始视野，不是航点
 defaults.mapSpanDeg = [0.01, 0.01];  % 地图视野 [纬度跨度 经度跨度]
-defaults.mapBasemap = 'satellite';   % 在线底图需联网；离线可改为 'landcover'
+defaults.mapBasemap = 'satellite';   % 在线卫星底图；离线可改为 'none'
 
 defaults.heightsM = [];              % 必填，如 [20 30 40]；相对起飞点高度，按给定顺序飞
 defaults.scanSpacingM = NaN;         % 必填，平行扫描线间距，米
@@ -37,7 +38,7 @@ defaults.outputName = 'm400_multilayer_scan'; % 不覆盖同名文件，改名�
 defaults.outputDir = fullfile(fileparts(mfilename('fullpath')), 'waypoint_output');
 defaults.showPreview = true;        % 显示二维地图叠加和三维航线
 defaults.savePreviewImages = true;  % 将两张预览图保存为 PNG；showPreview=false 时不生成
-defaults.showOsmBuildings = false;  % main_scan 启用 OSM 建筑预览
+defaults.showOsmBuildings = false;  % true 时叠加 OSM 建筑到三维航线
 defaults.osmPaddingM = 50;
 defaults.osmEndpoint = 'https://overpass.openstreetmap.fr/api/interpreter';
 % ================================================================
@@ -106,6 +107,9 @@ if size(pathENU,1) > 65535, error('总航点数超过 WPML 的 65535 上限。')
 if cfg.rotationSpacingM > 0 && ~any(rotationFlags)
     error('航线短于停转间距，未生成停转点；请减小 rotationSpacingM。');
 end
+segmentLengthsM = vecnorm(diff([pathENU pathHeight],1,1),2,2);
+routeDistanceM = sum(segmentLengthsM);
+estimatedFlightTimeS = routeDistanceM / cfg.flightSpeedMps;
 pathLatLon = enuToLL(pathENU, geo);
 rotationHeadingsDeg = zeros(size(rotationFlags));
 for i = find(rotationFlags(:))'
@@ -122,17 +126,11 @@ if ~isfolder(cfg.outputDir), mkdir(cfg.outputDir); end
 kmzPath = fullfile(cfg.outputDir, [cfg.outputName '.kmz']);
 if isfile(kmzPath), error('目标 KMZ 已存在，避免覆盖：%s', kmzPath); end
 previewPaths = struct('map2D','','route3D','');
-if cfg.showPreview
-    [fig2D,fig3D] = previewRoute(regionLatLon, pathLatLon, pathENU, pathHeight, ...
-        layerIndex, rotationFlags, geo, cfg);
-    if cfg.savePreviewImages
-        previewPaths.map2D = fullfile(cfg.outputDir,[cfg.outputName '_map2d.png']);
-        previewPaths.route3D = fullfile(cfg.outputDir,[cfg.outputName '_route3d.png']);
-        if isfile(previewPaths.map2D) || isfile(previewPaths.route3D)
-            error('预览图片已存在；请修改 outputName 或移走旧图片。');
-        end
-        exportgraphics(fig2D,previewPaths.map2D,'Resolution',200);
-        exportgraphics(fig3D,previewPaths.route3D,'Resolution',200);
+if cfg.showPreview && cfg.savePreviewImages
+    previewPaths.map2D = fullfile(cfg.outputDir,[cfg.outputName '_map2d.png']);
+    previewPaths.route3D = fullfile(cfg.outputDir,[cfg.outputName '_route3d.png']);
+    if isfile(previewPaths.map2D) || isfile(previewPaths.route3D)
+        error('预览图片已存在；请修改 outputName 或移走旧图片。');
     end
 end
 
@@ -150,15 +148,33 @@ clear stageCleanup;
 if cfg.updateRegion
     save(cacheFile, 'regionLatLon');
 end
+fprintf('已生成 %s：%d 个航点，%d 个高度层。先在 Pilot 2 导入预览，勿直接起飞。\n', ...
+    kmzPath, size(pathLatLon,1), numel(cfg.heightsM));
+fprintf('航线距离 %.1f m，按 %.3g m/s 估计飞行时间 %.1f s（%.2f min）。\n', ...
+    routeDistanceM, cfg.flightSpeedMps, estimatedFlightTimeS, estimatedFlightTimeS/60);
+
+if cfg.showPreview
+    try
+        [fig2D,fig3D] = previewRoute(regionLatLon, pathLatLon, pathENU, pathHeight, ...
+            layerIndex, rotationFlags, geo, cfg);
+        if cfg.savePreviewImages
+            exportgraphics(fig2D,previewPaths.map2D,'Resolution',200);
+            exportgraphics(fig3D,previewPaths.route3D,'Resolution',200);
+        end
+    catch err
+        warning('M400:PreviewUnavailable','KMZ 已保存，预览生成失败：%s',err.message);
+        if ~isfile(previewPaths.map2D), previewPaths.map2D = ''; end
+        if ~isfile(previewPaths.route3D), previewPaths.route3D = ''; end
+    end
+end
 
 result = struct('kmzPath',kmzPath,'waypointCount',size(pathLatLon,1), ...
+    'routeDistanceM',routeDistanceM,'estimatedFlightTimeS',estimatedFlightTimeS, ...
     'layerCount',numel(cfg.heightsM),'regionLatLon',regionLatLon, ...
     'waypointLatLon',pathLatLon,'waypointHeightM',pathHeight, ...
     'layerIndex',layerIndex,'rotationIndices',find(rotationFlags), ...
     'rotationLatLon',pathLatLon(rotationFlags,:),'rotationHeightM',pathHeight(rotationFlags), ...
     'previewPaths',previewPaths);
-fprintf('已生成 %s：%d 个航点，%d 个高度层。先在 Pilot 2 导入预览，勿直接起飞。\n', ...
-    kmzPath, result.waypointCount, result.layerCount);
 end
 
 function validateConfig(c, ll)
@@ -382,8 +398,7 @@ end
 
 function [fig2D,fig3D] = previewRoute(regionLL,routeLL,routeEN,heights,layers,rotationFlags,geo,cfg)
 fig2D=figure('Name','M400 多高度层扫描航线（二维）','NumberTitle','off');
-gx=geoaxes;
-geobasemap(gx,cfg.mapBasemap);
+gx=geoaxes(fig2D,'Basemap','none');
 hold(gx,'on');
 geoplot(gx,[regionLL(:,1);regionLL(1,1)], ...
     [regionLL(:,2);regionLL(1,2)],'k-','LineWidth',1.5);
@@ -407,6 +422,8 @@ if any(rotationFlags)
         'MarkerFaceColor','m','MarkerSize',8);
 end
 title(gx,'二维预览：黄箭头=首层方向；紫色星标=停转点');
+set_m400_scan_basemap(gx,cfg.mapBasemap);
+drawnow;
 fig3D=figure('Name','M400 多高度层扫描航线（三维）','NumberTitle','off');
 ax3D=axes(fig3D);
 hold(ax3D,'on');

@@ -84,6 +84,18 @@ CSV 记录融合位置、RTK、速度和姿态等；已安装应用的数据位�
 
 定距停转模式在每个高度层沿航程插入停转点；2D／3D 预览用紫色星标标出。KMZ 在各点顺序执行四次 90° `rotateYaw`，无负载动作。WPML 的 `rotateYaw` 使用绝对航向角，文档未提供该动作的角速度或加速度字段；M400 导入、完整旋转和平顺性仍待实测。
 
+### 在 Master 上拉取妙算轨迹 CSV
+
+Master 与 Pi4 连上 H3C_2 后，将 [pull_m3_trajectory_csv.sh](tools/pull_m3_trajectory_csv.sh) 放在 Master 的 `~/UAV_RM/`，停止录制后运行：
+
+```bash
+cd ~/UAV_RM
+bash pull_m3_trajectory_csv.sh --dry-run  # 先看待传文件
+bash pull_m3_trajectory_csv.sh            # 保存到 ~/UAV_RM/m3_trajectory_csv/
+```
+
+脚本使用 SSH 经 Pi4 跳板读取妙算的轨迹目录。首次连接时，按 OpenSSH 提示核对主机指纹并登录 Pi4 和妙算。重复运行只拉取新增或变更的 CSV，传输中断后可用原命令继续。妙算上的源文件会保留。可在命令末尾指定保存目录，或用 `PI4_SSH`、`M3_SSH` 覆盖默认 SSH 地址。
+
 ### M3 ↔ Pi4 通信
 
 #### Pilot 联动 RID 采集
