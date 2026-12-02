@@ -15,7 +15,8 @@
 | 本地项目 | `D:\M400-Manifold3-Control` |
 | M3 飞控、CSV、Widget 回调 | `samples/sample_c/module_sample/m400_control/m400_control_service.c/.h` |
 | M3 ↔ Pi4 TCP 模块 | `samples/sample_c/module_sample/m400_control/m400_pi4_bridge.c/.h` |
-| Pi4 通信 API / 终端 | `tools/m400_pi4_client.py` / `tools/pi4_console.py` |
+| Pi4 控制脚本、发射启动器和服务 | `tools/pi4_control/` |
+| RSS 轨迹网页 | `tools/rss_trajectory_web/`，Master 置于 `/home/weixy/UAV_RM/rss_trajectory_web/` |
 | MATLAB 航线入口 / 生成器 | `tools/main_scan.m`、`tools/main_scan_rotate.m` / `tools/generate_m400_scan_kmz.m`、`tools/generate_m400_scan_rotate_kmz.m` |
 | Pilot 中英文配置 | `samples/sample_c/platform/linux/manifold3/app_json/widget/{cn_big_screen,en_big_screen}/widget_config.json` |
 | M3 上源码 | `/home/dji/m400-src-v07`（历史目录名，源码可持续覆盖更新） |
@@ -67,8 +68,8 @@ dji_app_ctl list m400-control-test
 M3 端 `M400Pi4Bridge_Start()` 在服务启动时绑定 `eth0:14560`，只接收源 IP `10.88.77.1`。Pi4 端 `pi4_console.py` **依赖** `m400_pi4_client.py`，更新时两个文件需放在同一目录：
 
 ```powershell
-scp tools/pi4_console.py pi4@192.168.125.21:/home/pi4/Desktop/M400-Manifold3-Clients/
-scp tools/m400_pi4_client.py pi4@192.168.125.21:/home/pi4/Desktop/RID_RM/
+scp tools/pi4_control/pi4_console.py tools/pi4_control/m400_pi4_client.py pi4@192.168.125.21:/home/pi4/Desktop/M400-Manifold3-Clients/
+scp tools/pi4_control/m400_pi4_client.py pi4@192.168.125.21:/home/pi4/Desktop/RID_RM/
 ```
 
 Pi4 上运行交互终端：

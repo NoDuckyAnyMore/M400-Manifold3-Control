@@ -96,6 +96,10 @@ bash pull_m3_trajectory_csv.sh            # 保存到 ~/UAV_RM/m3_trajectory_csv
 
 脚本使用 SSH 经 Pi4 跳板读取妙算的轨迹目录。首次连接时，按 OpenSSH 提示核对主机指纹并登录 Pi4 和妙算。重复运行只拉取新增或变更的 CSV，传输中断后可用原命令继续。妙算上的源文件会保留。可在命令末尾指定保存目录，或用 `PI4_SSH`、`M3_SSH` 覆盖默认 SSH 地址。
 
+### RSS 轨迹网页
+
+本地入口在 [tools/rss_trajectory_web](tools/rss_trajectory_web/README.md)。Windows 双击 start.cmd 可启动，默认可从 OneDrive 的 UAV_Tx_Pi4 读取 rss_logs 和 m3_trajectory_csv。Master 的网页目录为 /home/weixy/UAV_RM/rss_trajectory_web，从上一级 UAV_RM 读取数据。
+
 ### M3 ↔ Pi4 通信
 
 #### Pilot 联动 RID 采集
@@ -104,7 +108,16 @@ Pilot 的「RID 采集（轨迹录制 + SDR 发射）」打开轨迹 CSV，同�
 
 妙算直接向 Master 测时差。CSV 保留 `host_unix_time_s`，并新增 `master_unix_time_ns`、`master_minus_m3_ns` 和 `master_rtt_ns`。没有新鲜的时差时，这三列留空。Pi4 通过短连接读取录制状态，可与原有终端订阅同时运行。妙算链路超时后，Pi4 停止发射，本次录制开关需要重新打开才能再启动。
 
-更新妙算应用后，将 `tools/pi4_sdr_control.py`、`tools/m400_pi4_client.py` 和 `tools/m400-rid-sdr.service` 与发射脚本一起放到 Pi4 的 `/home/pi4/Desktop/RID_RM/`。在 Pi4 上一次性安装服务：
+仓库把 Pi4 控制脚本、启动器和服务放在 [tools/pi4_control](tools/pi4_control)。Pi4 的部署目录按用途如下。
+
+| Pi4 上的目录 | 文件或用途 |
+| --- | --- |
+| /home/pi4/Desktop/RID_RM/ | pi4_sdr_control.py、m400_pi4_client.py、m400-rid-sdr.service、start_libresdr_tx.sh，以及 Tx_2chans_UAV_Mobi_80211.py 和发射所需数据 |
+| /home/pi4/Desktop/M400-Manifold3-Clients/ | 交互终端 pi4_console.py 及其同目录导入的 m400_pi4_client.py |
+| /etc/systemd/system/ | 安装后的 m400-rid-sdr.service |
+| /home/pi4/.venvs/libresdr/ | LibreSDR 独立运行环境，启动器通过其中的 run 运行发射程序 |
+
+在 Pi4 上一次性安装服务：
 
 ```bash
 cd /home/pi4/Desktop/RID_RM
@@ -115,8 +128,6 @@ sudo systemctl enable --now m400-rid-sdr.service
 
 服务以 `pi4` 用户运行，仅获得校准系统时钟所需的 `CAP_SYS_TIME`。日常用 Pilot 启停即可。浮窗的 `PI4:` 行显示发射、Wi-Fi 和妙算对 Master 的同步状态，6 秒未收到 Pi4 状态会显示 `link down`。`M3 sync OK` 表示当前可把轨迹时间换算到 Master 的 RSS 时间轴。原发射程序报告发射启动后显示 `SDR TX active`，射频输出以地面接收或频谱实测为准。手动发送的 Pi4 文本显示在 `MSG:` 行。
 
-本地启动器备份为 [tools/start_libresdr_tx.sh](tools/start_libresdr_tx.sh)，部署位置是 Pi4 上与 `Tx_2chans_UAV_Mobi_80211.py` 同目录的 `/home/pi4/Desktop/RID_RM/`。
-
 妙算端已有独立模块 [m400_pi4_bridge.h](samples/sample_c/module_sample/m400_control/m400_pi4_bridge.h) / [实现](samples/sample_c/module_sample/m400_control/m400_pi4_bridge.c)：
 
 | API | 作用 |
@@ -124,7 +135,7 @@ sudo systemctl enable --now m400-rid-sdr.service
 | `M400Pi4Bridge_Start(interfaceName, allowedPeerIp, port, callback)` | 启动独立 TCP 监听线程；Pi4 发来的文本交给 `callback`，返回 `0` 表示启动线程成功 |
 | `M400Pi4Bridge_PublishEvent(type, index, name, state)` | 向当前 Pi4 订阅者非阻塞推送一条 Pilot 控件事件；无人订阅时直接跳过 |
 
-树莓派端可复用 [tools/m400_pi4_client.py](tools/m400_pi4_client.py)，交互终端 [tools/pi4_console.py](tools/pi4_console.py) 也使用它：
+树莓派端可复用 [tools/pi4_control/m400_pi4_client.py](tools/pi4_control/m400_pi4_client.py)，交互终端 [tools/pi4_control/pi4_console.py](tools/pi4_control/pi4_console.py) 也使用它：
 
 | API | 作用 |
 | --- | --- |
