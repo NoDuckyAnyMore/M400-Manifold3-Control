@@ -62,7 +62,14 @@ python -m pip install -r requirements-interpolation.txt
 
 ## 天线方向
 
-每格左上角显示该组合的方向箭头。绿色是地面 X310 的水平接收胶棒，RF0 朝北，RF1 朝东。橙色双向箭头是发射胶棒的水平轴线。页面由所选轨迹的 RTK 位移估计直线航段的主轴，按 TXA 垂直航线、TXB 平行航线绘制。缺少明确主轴时，橙色位置显示短横线。
+在左侧「地面接收端」选择采集地点，地图左上角的绿色箭头会按接线表显示。浏览器按妙算轨迹文件记住选择，未设置的轨迹默认用工学院北楼。RF0 继续读取 RX0 的 RSS 列，RF1 继续读取 RX1 的 RSS 列。按 RX 合并时仍显示各自的绿色箭头。
+
+| 采集地点 | RF0（RX0） | RF1（RX1） |
+| --- | --- | --- |
+| 工学院北楼 | 正北 | 正东 |
+| 欣园 | 正东 | 正北 |
+
+橙色双向箭头是发射胶棒的水平轴线。页面由所选轨迹的 RTK 位移估计直线航段的主轴，按 TXA 垂直航线、TXB 平行航线绘制。缺少明确主轴时，橙色位置显示短横线。
 
 以下映射取自采集代码目录 UAV_Tx_Pi4 中的 Tx_2chans_UAV_Mobi_80211.py 和 Laptop_Master_Rx_2Rx_2Bands.py。
 
@@ -73,7 +80,7 @@ python -m pip install -r requirements-interpolation.txt
 | RX0 | RX 通道 0 的 RX2 | 接收缓冲第 0 行 |
 | RX1 | RX 通道 1 的 RX2 | 接收缓冲第 1 行 |
 
-源码没有记录胶棒天线的实际接线。网页按现场提供的 RF0 朝北、RF1 朝东绘制接收箭头，发射箭头暂按 TX0 对应横向 TXA、TX1 对应纵向 TXB。若接线相反，对调 static/app.js 开头的 TX_WIRING 两项即可。
+发射箭头按 TX0 对应横向 TXA、TX1 对应纵向 TXB 绘制。若发射端接线相反，可对调 static/app.js 开头的 TX_WIRING 两项。
 
 ## 对齐与坐标
 

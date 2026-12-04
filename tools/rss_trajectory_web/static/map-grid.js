@@ -92,19 +92,23 @@ function drawAxis(ctx, x, y, angle, length, color, both) {
     ctx.stroke();
 }
 
-function drawAntennaDirections(panel, routeAxis, tx) {
+function drawAntennaDirections(panel, rx, routeAxis, tx) {
     const ctx = panel.compass.getContext("2d");
     ctx.clearRect(0, 0, panel.compass.width, panel.compass.height);
-    drawAxis(ctx, 16, 15, panel.rx * Math.PI / 2, 10, "#25614e", false);
-    if (routeAxis !== null) {
+    drawAxis(ctx, 16, 15, rx.angle, 10, "#25614e", false);
+    let description = "绿 RF" + panel.rx + " 朝" + rx.label;
+    if (tx && routeAxis !== null) {
         drawAxis(ctx, 48, 15, routeAxis + (tx.across ? Math.PI / 2 : 0), 11, "#c05f22", true);
-    } else {
+    } else if (tx) {
         ctx.fillStyle = "#b9a28d";
         ctx.fillRect(45, 14, 6, 2);
     }
-    panel.compass.title = "绿 RF" + panel.rx + (panel.rx === 0 ? " 朝北" : " 朝东") +
-        " · 橙 " + tx.name + (tx.across ? " 垂直于航线" : " 平行于航线") +
-        (routeAxis === null ? " · 暂无明确的航线主方向" : "");
+    if (tx) {
+        description += " · 橙 " + tx.name + (tx.across ? " 垂直于航线" : " 平行于航线") +
+            (routeAxis === null ? " · 暂无明确的航线主方向" : "");
+    }
+    panel.compass.title = description;
+    panel.compass.setAttribute("aria-label", description);
 }
 
 class MapGrid {

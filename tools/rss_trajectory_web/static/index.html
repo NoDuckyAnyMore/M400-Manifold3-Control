@@ -44,6 +44,12 @@
                 <label for="rss">Master RSS</label>
                 <select id="rss" disabled></select>
                 <p id="pair-status" class="note" aria-live="polite">正在扫描 CSV…</p>
+                <label for="receiver-site">地面接收端</label>
+                <select id="receiver-site" aria-describedby="receiver-mapping">
+                    <option value="engineering-north">工学院北楼</option>
+                    <option value="xinyuan">欣园</option>
+                </select>
+                <p id="receiver-mapping" class="note" aria-live="polite"></p>
             </section>
             <section>
                 <div class="section-head"><h2>高度层</h2><button id="reset-height" class="text-button" disabled>全高度</button></div>

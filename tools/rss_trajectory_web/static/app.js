@@ -20,6 +20,14 @@ $("gradient").style.background = "linear-gradient(to right," + palette.map((hex)
 
 // Antenna orientation shown for the TX0→TXA and TX1→TXB cabling assumption.
 const TX_WIRING = [{name: "TXA", across: true}, {name: "TXB", across: false}];
+const NORTH = {label: "正北", angle: 0};
+const EAST = {label: "正东", angle: Math.PI / 2};
+const RX_WIRING = new Map([
+    ["engineering-north", [NORTH, EAST]],
+    ["xinyuan", [EAST, NORTH]],
+]);
+const DEFAULT_RX_SITE = "engineering-north";
+const receiverSite = $("receiver-site");
 let catalog = null;
 let overlay = null;
 let bounds = null;
@@ -30,11 +38,28 @@ let prepared;
 let interpolationRequest;
 let interpolationTimer;
 const grid = new MapGrid($("map-grid"), scheduleDraw, mapNote, openSample);
-for (const panel of grid.panels) {
-    const tx = TX_WIRING[panel.tx];
-    panel.caption.textContent = "RF" + panel.rx + (panel.rx === 0 ? " 北" : " 东")
-        + " · " + tx.name + (tx.across ? " 垂直航线" : " 平行航线");
-    drawAntennaDirections(panel, null, tx);
+updateAntennaDirections();
+
+function receiverSiteKey() {
+    return "rss-trajectory.receiver-site:" + $("trajectory").value;
+}
+
+function restoreReceiverSite() {
+    let saved;
+    try { saved = localStorage.getItem(receiverSiteKey()); } catch {}
+    receiverSite.value = RX_WIRING.has(saved) ? saved : DEFAULT_RX_SITE;
+}
+
+function updateAntennaDirections() {
+    const wiring = RX_WIRING.get(receiverSite.value) ?? RX_WIRING.get(DEFAULT_RX_SITE);
+    $("receiver-mapping").textContent = wiring.map(({label}, rx) => "RF" + rx + " " + label).join(" · ");
+    for (const panel of grid.panels) {
+        const tx = grid.combined ? null : TX_WIRING[panel.tx];
+        const rx = wiring[panel.rx];
+        panel.caption.textContent = "RF" + panel.rx + " " + rx.label +
+            (tx ? " · " + tx.name + (tx.across ? " 垂直航线" : " 平行航线") : "");
+        drawAntennaDirections(panel, rx, prepared?.routeAxis ?? null, tx);
+    }
 }
 
 function mapNote(message, mode) {
@@ -72,11 +97,10 @@ function configureChannels() {
             : signalChannel(channels, panel.rx, panel.tx);
         panel.heading.textContent = "RX" + panel.rx + (combined ? " · TX0 + TX1" : " · TX" + panel.tx);
         panel.element.setAttribute("aria-label", panel.heading.textContent);
-        panel.compass.hidden = combined;
-        panel.caption.hidden = combined;
         panel.badge.hidden = panel.channel >= 0 || !channels.length;
     }
     prepared = null;
+    updateAntennaDirections();
 }
 
 function surfaceOpacity() {
@@ -320,8 +344,8 @@ function clearOverlay() {
         panel.channel = -1;
         panel.screenPoints = [];
         panel.badge.hidden = true;
-        drawAntennaDirections(panel, null, TX_WIRING[panel.tx]);
     }
+    updateAntennaDirections();
     updateInterpolation();
     grid.clearBasemap();
     mapNote("");
@@ -341,6 +365,7 @@ function clearOverlay() {
 
 async function loadOverlay() {
     overlayRequest?.abort();
+    restoreReceiverSite();
     clearOverlay();
     $("pair-status").textContent = pairLabel();
     const track = $("trajectory").value;
@@ -495,9 +520,9 @@ function preparePlot(limits, restrict) {
         if (shownInPanel) shown++;
     }
 
-    const axis = estimateRouteAxis(overlay.track, visible);
-    for (const panel of grid.panels) drawAntennaDirections(panel, axis, TX_WIRING[panel.tx]);
-    prepared = {key, visible, transfer, samples, shown};
+    const routeAxis = estimateRouteAxis(overlay.track, visible);
+    prepared = {key, visible, transfer, samples, shown, routeAxis};
+    updateAntennaDirections();
     return prepared;
 }
 
@@ -634,6 +659,10 @@ document.addEventListener("fullscreenchange", () => {
 $("refresh").addEventListener("click", refresh);
 $("trajectory").addEventListener("change", () => { selectRss(); loadOverlay(); });
 $("rss").addEventListener("change", loadOverlay);
+receiverSite.addEventListener("change", () => {
+    try { localStorage.setItem(receiverSiteKey(), receiverSite.value); } catch {}
+    updateAntennaDirections();
+});
 $("fit").addEventListener("click", fitTrack);
 $("base-mode").addEventListener("change", (event) => {
     if (overlay?.track.length) grid.setBasemap(event.target.value);
