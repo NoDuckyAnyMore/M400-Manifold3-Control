@@ -12,10 +12,13 @@ function result = generate_m400_scan_kmz(cfg)
 % WPML: https://developer.dji.com/doc/cloud-api-tutorial/cn/api-reference/dji-wpml/
 
 % =========================== 用户配置 ===========================
-defaults.updateRegion = false;       % true: 打开地图编辑区域；false: 直接使用已有坐标
+defaults.updateRegion = false;       % true 编辑后另存 MAT；false 选择已保存的 MAT
 defaults.regionVertexCount = [];     % [] 使用已有顶点数，无区域时默认 4
-defaults.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 时读取上次点击保存的区域
-defaults.mapCenterLatLon = [22.60255, 113.99172]; % 仅供点选地图初始视野，不是航点
+defaults.regionSquareSideM = 256;    % 固定正方形的边长，米
+defaults.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]
+defaults.regionFile = '';            % 可指定要读取的 MAT；留空按 updateRegion 打开编辑或选择文件
+defaults.mapCenterLatLon = [22.60255, 113.99172]; % 编辑地图的初始中心；变更后从新中心选区
+defaults.mapRadiusM = [];             % 地图初始显示半径，米；[] 沿用原来的自动取景
 defaults.mapSpanDeg = [0.01, 0.01];  % 地图视野 [纬度跨度 经度跨度]
 defaults.mapBasemap = 'satellite';   % 在线卫星底图；离线可改为 'none'
 
@@ -24,6 +27,8 @@ defaults.scanSpacingM = NaN;         % 必填，平行扫描线间距，米
 defaults.directionDeg = NaN;         % 必填，扫描线航向：0=南北，90=东西，顺时针自北
 defaults.flightSpeedMps = NaN;       % 必填，航线速度，WPML 范围 1~15 m/s
 defaults.rotationSpacingM = 0;       % 0=普通扫描；正数=每层沿路径定距停下旋转 360 度
+defaults.waypointTurnMode = 'coordinateTurn'; % coordinateTurn | toPointAndStopWithDiscontinuityCurvature
+defaults.turnDampingM = 2;           % 协调转弯截距上限，米
 defaults.globalTransitionalSpeedMps = 10; % 飞往首航点等航线过渡速度，m/s；与扫描速度分开
 defaults.takeoffSecurityHeightM = 40; % 安全起飞高度，相对起飞点，米
 defaults.rthHeightM = 50;           % 返航高度，相对起飞点，米
@@ -52,20 +57,50 @@ else
     end
 end
 
-cacheFile = fullfile(fileparts(mfilename('fullpath')), 'm400_scan_region.mat');
+if cfg.updateRegion
+    validateattributes(cfg.mapCenterLatLon,{'numeric'},{'real','finite','numel',2}, ...
+        mfilename,'mapCenterLatLon');
+    cfg.mapCenterLatLon = double(cfg.mapCenterLatLon(:).');
+end
+
+toolDir = fileparts(mfilename('fullpath'));
+regionDir = fullfile(toolDir, 'scan_regions');
 regionLatLon = cfg.regionLatLon;
-if isempty(regionLatLon) && isfile(cacheFile)
-    saved = load(cacheFile, 'regionLatLon');
+regionShape = 'polygon';
+regionFile = '';
+if isempty(regionLatLon)
+    regionFile = char(cfg.regionFile);
+    if ~cfg.updateRegion && isempty(regionFile)
+        browseDir = regionDir;
+        if ~isfolder(browseDir), browseDir = toolDir; end
+        [name,folder] = uigetfile(fullfile(browseDir,'*.mat'),'选择已保存的地图选区');
+        if isequal(name,0)
+            result = [];
+            return;
+        end
+        regionFile = fullfile(folder,name);
+    end
+end
+if ~isempty(regionFile)
+    saved = load(regionFile,'-mat');
+    if ~isfield(saved,'regionLatLon') || isempty(saved.regionLatLon)
+        error('地图文件 %s 缺少有效的 regionLatLon。',regionFile);
+    end
     regionLatLon = saved.regionLatLon;
+    if isfield(saved,'regionShape'), regionShape = saved.regionShape; end
+    previousCenter = defaults.mapCenterLatLon;
+    if isfield(saved,'mapCenterLatLon'), previousCenter = saved.mapCenterLatLon; end
+    if cfg.updateRegion && ~isequal(cfg.mapCenterLatLon, double(previousCenter(:).'))
+        regionLatLon = [];
+    end
 end
 if cfg.updateRegion
-    regionLatLon = edit_m400_scan_region(cfg,regionLatLon,@validateRegion);
+    [regionLatLon,regionShape] = edit_m400_scan_region(cfg,regionLatLon,regionShape, ...
+        @validateRegion,@squareCorners);
     if isempty(regionLatLon)
         result = [];
         return;
     end
-elseif isempty(regionLatLon)
-    error('尚无区域：将 updateRegion 设为 true 点选，或填写 regionLatLon。');
 end
 
 validateConfig(cfg, regionLatLon);
@@ -107,6 +142,10 @@ if size(pathENU,1) > 65535, error('总航点数超过 WPML 的 65535 上限。')
 if cfg.rotationSpacingM > 0 && ~any(rotationFlags)
     error('航线短于停转间距，未生成停转点；请减小 rotationSpacingM。');
 end
+turnDampingM = zeros(size(rotationFlags));
+if strcmp(cfg.waypointTurnMode,'coordinateTurn')
+    turnDampingM = coordinatedTurnDamping(pathENU,polygonENU,rotationFlags,cfg.turnDampingM);
+end
 segmentLengthsM = vecnorm(diff([pathENU pathHeight],1,1),2,2);
 routeDistanceM = sum(segmentLengthsM);
 estimatedFlightTimeS = routeDistanceM / cfg.flightSpeedMps;
@@ -134,20 +173,33 @@ if cfg.showPreview && cfg.savePreviewImages
     end
 end
 
+if cfg.updateRegion
+    if ~isfolder(regionDir), mkdir(regionDir); end
+    suggestedName = ['scan_region_' char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')) '.mat'];
+    [name,folder] = uiputfile('*.mat','另存地图选区',fullfile(regionDir,suggestedName));
+    if isequal(name,0)
+        result = [];
+        return;
+    end
+    regionFile = fullfile(folder,name);
+end
+
 stageRoot = tempname;
 mkdir(fullfile(stageRoot, 'wpmz'));
 stageCleanup = onCleanup(@() removeStage(stageRoot));
 templatePath = fullfile(stageRoot, 'wpmz', 'template.kml');
 waylinesPath = fullfile(stageRoot, 'wpmz', 'waylines.wpml');
-writeWpml(templatePath, cfg, pathLatLon, pathHeight, rotationFlags, rotationHeadingsDeg, false);
-writeWpml(waylinesPath, cfg, pathLatLon, pathHeight, rotationFlags, rotationHeadingsDeg, true);
+writeWpml(templatePath, cfg, pathLatLon, pathHeight, turnDampingM, rotationFlags, rotationHeadingsDeg, false);
+writeWpml(waylinesPath, cfg, pathLatLon, pathHeight, turnDampingM, rotationFlags, rotationHeadingsDeg, true);
 zipPath = fullfile(stageRoot, [cfg.outputName '.zip']);
 zip(zipPath, {'wpmz/template.kml','wpmz/waylines.wpml'}, stageRoot);
 movefile(zipPath, kmzPath);
 clear stageCleanup;
 if cfg.updateRegion
-    save(cacheFile, 'regionLatLon');
+    mapCenterLatLon = cfg.mapCenterLatLon;
+    save(regionFile, 'regionLatLon', 'regionShape', 'mapCenterLatLon');
 end
+if ~isempty(regionFile), fprintf('地图选区：%s\n',regionFile); end
 fprintf('已生成 %s：%d 个航点，%d 个高度层。先在 Pilot 2 导入预览，勿直接起飞。\n', ...
     kmzPath, size(pathLatLon,1), numel(cfg.heightsM));
 fprintf('航线距离 %.1f m，按 %.3g m/s 估计飞行时间 %.1f s（%.2f min）。\n', ...
@@ -170,7 +222,7 @@ end
 
 result = struct('kmzPath',kmzPath,'waypointCount',size(pathLatLon,1), ...
     'routeDistanceM',routeDistanceM,'estimatedFlightTimeS',estimatedFlightTimeS, ...
-    'layerCount',numel(cfg.heightsM),'regionLatLon',regionLatLon, ...
+    'layerCount',numel(cfg.heightsM),'regionLatLon',regionLatLon,'regionFile',regionFile, ...
     'waypointLatLon',pathLatLon,'waypointHeightM',pathHeight, ...
     'layerIndex',layerIndex,'rotationIndices',find(rotationFlags), ...
     'rotationLatLon',pathLatLon(rotationFlags,:),'rotationHeightM',pathHeight(rotationFlags), ...
@@ -191,6 +243,13 @@ checkScalar(c.takeoffSecurityHeightM,'takeoffSecurityHeightM',1.2,1500);
 checkScalar(c.rthHeightM,'rthHeightM',1.2,1500);
 checkScalar(c.edgeInsetM,'edgeInsetM',0,Inf);
 checkScalar(c.rotationSpacingM,'rotationSpacingM',0,Inf);
+if ~ismember(c.waypointTurnMode,{'coordinateTurn','toPointAndStopWithDiscontinuityCurvature'})
+    error('waypointTurnMode 必须为 coordinateTurn 或 toPointAndStopWithDiscontinuityCurvature。');
+end
+if strcmp(c.waypointTurnMode,'coordinateTurn')
+    validateattributes(c.turnDampingM,{'numeric'},{'scalar','real','finite','positive'}, ...
+        mfilename,'turnDampingM');
+end
 if ~ismember(c.finishAction,{'goHome','noAction','autoLand','gotoFirstWaypoint'})
     error('finishAction 不属于 WPML 允许值。');
 end
@@ -241,6 +300,13 @@ end
 function ll = enuToLL(en,geo)
 ll = [geo.lat0+en(:,2)/geo.northPerDeg, ...
       geo.lon0+en(:,1)/geo.eastPerDeg];
+end
+
+function ll = squareCorners(center,sideM)
+% 东北局部平面中的四角，按与航线相同的 WGS84 比例换算成经纬度。
+[~,geo] = llToENU(center);
+ll = enuToLL((sideM/2)*[-1 -1; -1 1; 1 1; 1 -1],geo);
+if any(abs(ll(:,1)) >= 90 | abs(ll(:,2)) > 180), ll = []; end
 end
 
 function path = buildScanPath(poly, spacing, bearing)
@@ -313,6 +379,23 @@ for i = 1:numel(segmentM)
         targetM = targetM + spacingM;
     end
     travelledM = nextM;
+end
+end
+
+function damping = coordinatedTurnDamping(path,poly,stopFlags,maxDamping)
+damping = zeros(size(stopFlags));
+segmentM = vecnorm(diff(path,1,1),2,2);
+for i = 2:size(path,1)-1
+    if stopFlags(i), continue; end
+    neighboringM = segmentM(i-1:i);
+    % 相邻转弯合计最多占用一段的三分之二。层间垂直航段的水平长度为零。
+    distance = floor(1e8*min(double(maxDamping),min(neighboringM)/3))/1e8;
+    if distance <= 0, continue; end
+    p = path(i,:);
+    entry = p + (path(i-1,:)-p)*(distance/neighboringM(1));
+    exit = p + (path(i+1,:)-p)*(distance/neighboringM(2));
+    % 在凹角处保留到点停，避免切角连线穿出选定区域。
+    if segmentInside(entry,exit,poly), damping(i) = distance; end
 end
 end
 
@@ -489,7 +572,7 @@ for i=segments(:)'
 end
 end
 
-function writeWpml(path,cfg,ll,h,rotationFlags,rotationHeadingsDeg,executable)
+function writeWpml(path,cfg,ll,h,turnDampingM,rotationFlags,rotationHeadingsDeg,executable)
 fid=fopen(path,'w','n','UTF-8');
 if fid<0, error('无法写入 XML：%s',path); end
 guard=onCleanup(@() fclose(fid));
@@ -523,6 +606,7 @@ if ~isempty(cfg.payloadEnumValue)
 end
 fprintf(fid,'    </wpml:missionConfig>\n');
 fprintf(fid,'    <Folder>\n');
+coordinateTurns = strcmp(cfg.waypointTurnMode,'coordinateTurn');
 if executable
     tag(fid,6,'templateId','0');
     tag(fid,6,'executeHeightMode','relativeToStartPoint');
@@ -542,7 +626,7 @@ else
     fprintf(fid,'      <wpml:globalWaypointHeadingParam>\n');
     writeHeading(fid,8);
     fprintf(fid,'      </wpml:globalWaypointHeadingParam>\n');
-    tag(fid,6,'globalWaypointTurnMode','toPointAndStopWithDiscontinuityCurvature');
+    tag(fid,6,'globalWaypointTurnMode',cfg.waypointTurnMode);
     tag(fid,6,'globalUseStraightLine','1');
 end
 for i=1:size(ll,1)
@@ -555,11 +639,6 @@ for i=1:size(ll,1)
         fprintf(fid,'        <wpml:waypointHeadingParam>\n');
         writeHeading(fid,10);
         fprintf(fid,'        </wpml:waypointHeadingParam>\n');
-        fprintf(fid,'        <wpml:waypointTurnParam>\n');
-        tag(fid,10,'waypointTurnMode','toPointAndStopWithDiscontinuityCurvature');
-        tag(fid,10,'waypointTurnDampingDist','0');
-        fprintf(fid,'        </wpml:waypointTurnParam>\n');
-        tag(fid,8,'useStraightLine','1');
     else
         % 官方 WPML：相对起飞点模式下 ellipsoidHeight 与 height 数值相同。
         tag(fid,8,'ellipsoidHeight',num(h(i)));
@@ -567,9 +646,17 @@ for i=1:size(ll,1)
         tag(fid,8,'useGlobalHeight','0');
         tag(fid,8,'useGlobalSpeed','1');
         tag(fid,8,'useGlobalHeadingParam','1');
-        tag(fid,8,'useGlobalTurnParam','1');
-        tag(fid,8,'useStraightLine','1');
+        tag(fid,8,'useGlobalTurnParam',sprintf('%d',~coordinateTurns));
     end
+    if executable || coordinateTurns
+        turnMode = 'toPointAndStopWithDiscontinuityCurvature';
+        if turnDampingM(i) > 0, turnMode = 'coordinateTurn'; end
+        fprintf(fid,'        <wpml:waypointTurnParam>\n');
+        tag(fid,10,'waypointTurnMode',turnMode);
+        tag(fid,10,'waypointTurnDampingDist',num(turnDampingM(i)));
+        fprintf(fid,'        </wpml:waypointTurnParam>\n');
+    end
+    tag(fid,8,'useStraightLine','1');
     if rotationFlags(i)
         writeSpinActionGroup(fid,i-1,rotationHeadingsDeg(i));
     end

@@ -8,14 +8,23 @@ addpath(toolDir);
 cfg = struct;
 cfg.heightsM = [60 65 70];       % 示例：依次扫描的高度层，米；按任务修改
 cfg.scanSpacingM = 10;           % 相邻扫描线间距，米
-cfg.directionDeg = 45;           % 扫描方向：0=南北，90=东西，顺时针自北
+cfg.directionDeg = 0;           % 扫描方向：0=南北，90=东西，顺时针自北
 cfg.flightSpeedMps = 10;         % 扫描飞行速度，m/s；与过渡速度分开
+cfg.waypointTurnMode = 'coordinateTurn'; % 协调转弯；直线到点停用 toPointAndStopWithDiscontinuityCurvature
+cfg.turnDampingM = 2;            % 协调转弯截距上限，米；短航段自动缩小
 
-cfg.updateRegion = false;       % 打开地图编辑；false 则直接使用已有坐标
+cfg.updateRegion = false;        % true 编辑后另存 MAT；false 手动打开已有地图 MAT
 cfg.regionVertexCount = [];    % 可设为 3 或更大的整数，也可在地图窗口修改；[] 沿用现有点数
-cfg.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]；[] 则使用上次保存的区域
-cfg.mapCenterLatLon = [22.60255 113.99172]; % 地图点选时的初始视野中心
-cfg.mapSpanDeg = [0.01 0.01];  % 地图初始视野跨度 [纬度 经度]
+cfg.regionSquareSideM = 256;    % 地图内选择「固定正方形」时的边长，米
+cfg.regionLatLon = [];          % 可直接填 N×2 [纬度 经度]
+cfg.regionFile = '';            % 可指定要读取的 MAT 路径；留空时按 updateRegion 操作
+% cfg.mapCenterLatLon = [22.60255 113.99172]; % 地图点选时的初始视野中心 北楼
+% cfg.mapCenterLatLon = [22.61085353409465, 113.9968694168334]; % 地图点选时的初始视野中心 欣园
+cfg.mapCenterLatLon = [22.604504801117304, 113.99822908011807]; % 地图点选时的初始视野中心 润阳
+% cfg.mapCenterLatLon = [22.6079503715971, 113.99489765832826]; % 地图点选时的初始视野中心 荔园
+
+cfg.mapRadiusM = 300;          % 地图初始显示半径，米；[] 时按原方式取景
+cfg.mapSpanDeg = [0.01 0.01];   % 未指定半径和保存选区时的视野跨度 [纬度 经度]
 cfg.mapBasemap = 'satellite';   % Esri 卫星影像；也可在窗口切到坐标网格
 cfg.edgeInsetM = 2;            % 扫描线离区域边界的内缩距离，米
 
@@ -36,21 +45,9 @@ cfg.osmPaddingM = 50;         % 查询范围向扫描区四周扩展的距离，
 cfg.outputDir = fullfile(toolDir, 'waypoint_output');
 cfg.outputName = ['m400_scan_' char(datetime('now','Format','yyyyMMdd_HHmmss_SSS'))];
 
-% 首次没有保存的区域时才询问；以后默认复用，不会每次弹出点选地图。
-cacheFile = fullfile(toolDir, 'm400_scan_region.mat');
-if isempty(cfg.regionLatLon) && ~cfg.updateRegion && ~isfile(cacheFile)
-    choice = questdlg('还没有保存的区域。现在打开地图点选吗？', ...
-        '首次选择扫描区域', '现在点选', '取消', '现在点选');
-    if ~strcmp(choice, '现在点选')
-        disp('未选择区域，未生成 KMZ。');
-        return;
-    end
-    cfg.updateRegion = true;
-end
-
 result = generate_m400_scan_kmz(cfg);
 if isempty(result)
-    disp('已取消区域编辑。');
+    disp('已取消选择、编辑或保存地图。');
     return;
 end
 fprintf('KMZ：%s\n', result.kmzPath);

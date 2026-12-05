@@ -6,6 +6,7 @@
 /build-manifold3/
 /build-manifold3-ui/
 /tools/waypoint_output/
+/tools/scan_regions/
 /tools/m400_scan_region.mat
 *.dpk
 *.kmz

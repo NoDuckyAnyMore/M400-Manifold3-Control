@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import webbrowser
 
 from flight_data import DataError, aligned_data, catalog, csv_path, file_signature, trajectory_data
+from site_data import SITE_DIR, site_catalog, site_overlay
 from viewer_runtime import RESTART_HEADER, RESTART_PATH, managed_listener
 
 
@@ -71,7 +72,8 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 filename, content_type = STATIC[request.path]
                 self.send_payload((PROJECT / "static" / filename).read_bytes(), content_type)
             elif request.path == "/api/catalog":
-                self.send_json(catalog(self.server.data_dir))
+                data_dir = self.server.data_dir
+                self.send_json({**catalog(data_dir), "sites": site_catalog(data_dir)})
             elif request.path == "/api/trajectory":
                 args = parse_qs(request.query, max_num_fields=1)
                 track = csv_path(self.server.data_dir, "m3_trajectory_csv", args.get("track", [""])[0])
@@ -80,9 +82,14 @@ class ViewerHandler(BaseHTTPRequestHandler):
             elif request.path in ("/api/overlay", "/api/interpolation"):
                 interpolate = request.path == "/api/interpolation"
                 args = parse_qs(request.query, max_num_fields=4 if interpolate else 2)
-                track = csv_path(self.server.data_dir, "m3_trajectory_csv", args.get("track", [""])[0])
-                rss = csv_path(self.server.data_dir, "rss_logs", args.get("rss", [""])[0])
-                track_signature, rss_signature = file_signature(track), file_signature(rss)
+                if site := args.get("site", [""])[0]:
+                    track = csv_path(self.server.data_dir, SITE_DIR, site)
+                    rss_signature = None
+                else:
+                    track = csv_path(self.server.data_dir, "m3_trajectory_csv", args.get("track", [""])[0])
+                    rss = csv_path(self.server.data_dir, "rss_logs", args.get("rss", [""])[0])
+                    rss_signature = file_signature(rss)
+                track_signature = file_signature(track)
                 if interpolate:
                     try:
                         layer = int(args.get("layer", [""])[0])
@@ -94,8 +101,10 @@ class ViewerHandler(BaseHTTPRequestHandler):
                     except ImportError as error:
                         raise DataError("在网页目录运行 python -m pip install -r requirements-interpolation.txt 安装插值依赖。") from error
                     self.send_json(interpolated_grid(track_signature, rss_signature, layer, channel))
-                else:
+                elif rss_signature is not None:
                     self.send_json(aligned_data(track_signature, rss_signature))
+                else:
+                    self.send_json(site_overlay(track_signature))
             else:
                 self.send_error(404)
         except DataError as error:

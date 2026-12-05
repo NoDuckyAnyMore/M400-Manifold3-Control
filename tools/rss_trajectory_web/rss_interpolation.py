@@ -8,6 +8,7 @@ import numpy as np
 from scipy.spatial import Delaunay, QhullError
 
 from flight_data import DataError, aligned_data
+from site_data import site_overlay
 
 
 EARTH_RADIUS_M = 6378137
@@ -148,7 +149,7 @@ def projected_samples(samples):
 
 @lru_cache(maxsize=24)
 def interpolated_grid(track_signature, rss_signature, layer, channel):
-    data = aligned_data(track_signature, rss_signature)
+    data = site_overlay(track_signature) if rss_signature is None else aligned_data(track_signature, rss_signature)
     if not 0 <= layer < len(data["layers"]) or not 0 <= channel < len(data["channels"]):
         raise DataError("请选择一个已识别的高度层和 RSS 通道。")
     samples = []

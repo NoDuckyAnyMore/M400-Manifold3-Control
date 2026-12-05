@@ -82,6 +82,13 @@ CSV 记录融合位置、RTK、速度和姿态等；已安装应用的数据位�
 - `generate_m400_scan_kmz(cfg)`：普通多高度扫描，入口 [main_scan.m](tools/main_scan.m)。
 - `generate_m400_scan_rotate_kmz(cfg)`：在扫描路径上按 `cfg.rotationSpacingM` 米插入停转点，入口 [main_scan_rotate.m](tools/main_scan_rotate.m)。返回值含 `rotationIndices`（MATLAB 从 1 开始的航点序号）、`rotationLatLon`、`rotationHeightM` 和预览图路径。
 
+- 新建场地时，将 `cfg.updateRegion` 设为 `true`。选区可用「自由多边形」或「固定正方形」，正方形边长由 `cfg.regionSquareSideM` 设置，默认 256 m。拖动方框内移动选区，拖动框外平移地图。点击「确认并生成」后，用「另存地图选区」给场地命名。默认保存在 `tools/scan_regions/`。
+- 复用场地时，将 `cfg.updateRegion` 设为 `false`，在文件窗口选择该场地的 MAT 文件。旧的 `tools/m400_scan_region.mat` 也可以选择。填写 `cfg.regionFile` 可直接读取指定文件。需要编辑该文件的选区时，同时将 `cfg.updateRegion` 设为 `true`。若修改了 `cfg.mapCenterLatLon`，编辑器会从新中心开始选区。
+
+`cfg.mapRadiusM` 设置编辑器的初始显示半径，两个入口均默认为 300 m。半径按地图中心向南北和东西分别计算，实际画面会随窗口宽高比调整。设为 `[]` 则恢复自动取景。
+
+两个入口的 `cfg.waypointTurnMode` 均默认为 `coordinateTurn`。`cfg.turnDampingM` 设置转弯截距上限，默认 2 m，短航段自动缩小。首尾、层间升降、定距停转及无法在区域内切角的航点保留直线到点停。需要全程到点停时，将模式设为 `toPointAndStopWithDiscontinuityCurvature`。[DJI WPML 转弯参数](https://developer.dji.com/doc/cloud-api-tutorial/cn/api-reference/dji-wpml/common-element.html)
+
 定距停转模式在每个高度层沿航程插入停转点；2D／3D 预览用紫色星标标出。KMZ 在各点顺序执行四次 90° `rotateYaw`，无负载动作。WPML 的 `rotateYaw` 使用绝对航向角，文档未提供该动作的角速度或加速度字段；M400 导入、完整旋转和平顺性仍待实测。
 
 ### 在 Master 上拉取妙算轨迹 CSV

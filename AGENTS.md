@@ -108,11 +108,15 @@ ping -c 3 10.88.77.1
 
 ## MATLAB 航线生成
 
-航线规划不需重打 DPK。普通扫描运行 `tools/main_scan.m`；定距停转 360° 运行 `tools/main_scan_rotate.m`，并在文件开头设置 `rotationSpacingM`。两者均可设置高度层、扫描间距、方向和速度。首次无已保存区域时可在地图上顺时针点选，以后默认复用；仅 `updateRegion=true` 才重新点选，也可手填 `regionLatLon`。输出在 `tools/waypoint_output/`：KMZ、地图叠加 `*_map2d.png` 和分层 `*_route3d.png`；紫色星标为停转点。停转间距在每个高度层重新累计，层间爬升不计入。`rotateYaw` 为绝对航向角，生成器以四个连续 90° 目标角表示一圈；WPML 未给出该动作的角速度／加速度字段，M400 Pilot 对动作的导入和实飞平顺性尚未验证。
+普通扫描运行 `tools/main_scan.m`。定距停转 360° 运行 `tools/main_scan_rotate.m` 并设置 `rotationSpacingM`。两者均可设置高度层、扫描间距、方向和速度。`updateRegion=true` 时在地图上编辑并将选区另存为 MAT，默认目录为 `tools/scan_regions/`。`updateRegion=false` 时手动选择已保存的 MAT，也可在脚本填写 `regionFile` 或直接提供 `regionLatLon`。KMZ 和预览图输出到 `tools/waypoint_output/`。
+
+紫色星标为停转点。停转间距在每个高度层重新累计，层间爬升不计入。`rotateYaw` 为绝对航向角，生成器以四个连续 90° 目标角表示一圈。WPML 未给出该动作的角速度／加速度字段，M400 Pilot 对动作的导入和实飞平顺性尚未验证。
 
 任务默认：M400、相对起飞点高度、安全飞往首航点、结束返航、失控退出并返航、安全起飞 40 m、全局航线过渡速度 10 m/s、返航高度 50 m、无负载动作。扫描速度与全局过渡速度分开配置。导入前在 Pilot 2 中预览航线、高度、机型和动作。
 
-应用内的“执行两点直线航线”与 MATLAB 扫描航线不同：仅已起飞时执行，从实时融合位置生成两点 WPML KMZ，结束动作为 `noAction`；安全起飞高度在此场景不生效。Waypoint 3 上传／启动只表示任务已接受，不等于飞行及终点偏航动作已完成；需核对 Pilot 与实际航迹。普通 scan 预期应改为协调转弯，而当前生成器仍把所有航点写为“直线到点停”；不要把现有输出误认为已是协调转弯。
+MATLAB 扫描航线默认使用协调转弯。首尾、层间升降、定距停转及无法在区域内切角的航点保留直线到点停。转弯模式和截距在入口脚本中设置。
+
+应用内的“执行两点直线航线”仅已起飞时执行，从实时融合位置生成两点 WPML KMZ，结束动作为 `noAction`。安全起飞高度在此场景不生效。Waypoint 3 上传／启动表示任务已接受，需在 Pilot 核对实际航迹和终点偏航动作。
 
 ## 踩坑与排错
 

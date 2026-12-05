@@ -44,10 +44,10 @@ function receiverSiteKey() {
     return "rss-trajectory.receiver-site:" + $("trajectory").value;
 }
 
-function restoreReceiverSite() {
+function restoreReceiverSite(suggested = DEFAULT_RX_SITE) {
     let saved;
     try { saved = localStorage.getItem(receiverSiteKey()); } catch {}
-    receiverSite.value = RX_WIRING.has(saved) ? saved : DEFAULT_RX_SITE;
+    receiverSite.value = RX_WIRING.has(saved) ? saved : (RX_WIRING.has(suggested) ? suggested : DEFAULT_RX_SITE);
 }
 
 function updateAntennaDirections() {
@@ -127,8 +127,14 @@ async function json(url, signal) {
     return payload;
 }
 
+function selectedSite() {
+    const value = $("trajectory").value;
+    return value.startsWith("site:") ? value.slice(5) : "";
+}
+
 function pairLabel() {
     $("rss").title = $("rss").value;
+    if (selectedSite()) return "已选场地汇总，轨迹与 RSS 已对齐。";
     const name = $("trajectory").value;
     const record = catalog.trajectories.find((item) => item.name === name);
     if (!record) return "请选择一份妙算轨迹 CSV。";
@@ -140,6 +146,11 @@ function pairLabel() {
 }
 
 function selectRss(preferred) {
+    if (selectedSite()) {
+        fillSelect($("rss"), [], "", "场地汇总已含 RSS");
+        $("pair-status").textContent = pairLabel();
+        return;
+    }
     const suggested = catalog.pairs[$("trajectory").value] || [];
     const records = new Map(catalog.rss.map((item) => [item.name, item]));
     const order = [...suggested, ...catalog.rss.map((item) => item.name).filter((name) => !suggested.includes(name))];
@@ -159,9 +170,11 @@ async function refresh() {
         const priorTrack = $("trajectory").value;
         const priorRss = $("rss").value;
         catalog = await json("/api/catalog");
-        const tracks = catalog.trajectories.map(({name, issue}) => [name, name + (issue ? "（" + issue + "）" : "")]);
+        const sites = (catalog.sites ?? []).map(({name, label}) => ["site:" + name, "场地汇总 · " + label]);
+        const tracks = [...sites, ...catalog.trajectories.map(({name, issue}) =>
+            [name, name + (issue ? "（" + issue + "）" : "")])];
         const keepTrack = tracks.some(([name]) => name === priorTrack);
-        fillSelect($("trajectory"), tracks, keepTrack ? priorTrack : catalog.default, "选择妙算轨迹");
+        fillSelect($("trajectory"), tracks, keepTrack ? priorTrack : (catalog.default ?? sites[0]?.[0]), "选择轨迹或场地");
         const keepRss = keepTrack && (!priorRss || catalog.rss.some((item) => item.name === priorRss));
         selectRss(keepRss ? priorRss : undefined);
         await loadOverlay();
@@ -228,7 +241,8 @@ function updateInterpolation() {
     const request = new AbortController();
     interpolationRequest = request;
     interpolationStatus("正在计算各路自然邻域插值…");
-    const params = {track: $("trajectory").value, rss: $("rss").value, layer};
+    const site = selectedSite();
+    const params = site ? {site, layer} : {track: $("trajectory").value, rss: $("rss").value, layer};
     interpolationTimer = setTimeout(async () => {
         const results = await Promise.allSettled(panels.map(async (panel) => {
             const query = new URLSearchParams({...params, channel: panel.channel});
@@ -370,16 +384,19 @@ async function loadOverlay() {
     $("pair-status").textContent = pairLabel();
     const track = $("trajectory").value;
     const rss = $("rss").value;
+    const site = selectedSite();
     if (!track) {
         mapMessage($("pair-status").textContent);
         return;
     }
     const request = new AbortController();
     overlayRequest = request;
-    mapMessage("正在识别高度层" + (rss ? "并对齐 RSS…" : "…"));
+    mapMessage(site ? "正在读取场地汇总…" : "正在识别高度层" + (rss ? "并对齐 RSS…" : "…"));
     try {
         let data;
-        if (rss) {
+        if (site) {
+            data = await json("/api/overlay?" + new URLSearchParams({site}), request.signal);
+        } else if (rss) {
             try {
                 const query = new URLSearchParams({track, rss});
                 data = await json("/api/overlay?" + query, request.signal);
@@ -394,6 +411,10 @@ async function loadOverlay() {
             data = {...trajectory, points: [], channels: []};
         }
         if (request.signal.aborted) return;
+        if (site) {
+            restoreReceiverSite(data.receiverSite);
+            $("pair-status").textContent = "场地汇总 · " + data.flightCount + " 轮采集";
+        }
         $("matched").textContent = data.matched === undefined ? "–" : count.format(data.matched);
         $("held").textContent = data.heldClock === undefined ? "–" : count.format(data.heldClock);
         overlay = data;
